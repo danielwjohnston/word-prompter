@@ -57,12 +57,33 @@ function Update-Latest {
 $earCode = @'
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Speech.Recognition;
 
 public class PrompterEar : IDisposable {
     readonly SpeechRecognitionEngine engine;
     readonly Queue<string> heard = new Queue<string>();
     string problem;
+    volatile int loudest;
+
+    public int TakeLevel() {   // the loudest sound since the last time, 0 to 100, for the meter
+        int level = loudest;
+        loudest = engine.AudioLevel;
+        return level;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MicInfo {
+        public short Maker, Product; public int Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        public int Formats; public short Channels, Reserved;
+    }
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    static extern int waveInGetDevCapsW(IntPtr id, out MicInfo info, int size);
+    public static string MicName() {   // Windows lists the default microphone first, and cuts names to 31 letters
+        MicInfo info;
+        return waveInGetDevCapsW(IntPtr.Zero, out info, Marshal.SizeOf(typeof(MicInfo))) == 0 ? info.Name : "";
+    }
 
     public static RecognizerInfo FindRecognizer() {
         RecognizerInfo english = null;
@@ -84,6 +105,7 @@ public class PrompterEar : IDisposable {
             engine.SpeechHypothesized += delegate(object o, SpeechHypothesizedEventArgs e) { Add("h" + e.Result.Text); };
             engine.SpeechRecognized += delegate(object o, SpeechRecognizedEventArgs e) { Add("F" + e.Result.Text); };
             engine.SpeechRecognitionRejected += delegate(object o, SpeechRecognitionRejectedEventArgs e) { Add("F" + e.Result.Text); };
+            engine.AudioLevelUpdated += delegate(object o, AudioLevelUpdatedEventArgs e) { if (e.AudioLevel > loudest) loudest = e.AudioLevel; };
             engine.RecognizeCompleted += delegate(object o, RecognizeCompletedEventArgs e) {
                 if (!e.Cancelled) lock (heard) problem = "The microphone stopped working.";
             };
@@ -229,7 +251,7 @@ try {
                     if (-not $voice.Ear) { $problem = 'The microphone was turned off.' }
                     else { try { $items = @($voice.Ear.Take()) } catch { $problem = $_.Exception.GetBaseException().Message } }
                     if ($problem) { Send-Reply $context 409 'text/plain; charset=utf-8' ($utf8.GetBytes($problem)) }
-                    else { Send-Reply $context 200 'application/json; charset=utf-8' ($utf8.GetBytes((@{ heard = $items } | ConvertTo-Json -Compress))) }
+                    else { Send-Reply $context 200 'application/json; charset=utf-8' ($utf8.GetBytes((@{ heard = $items; level = $voice.Ear.TakeLevel(); mic = [PrompterEar]::MicName() } | ConvertTo-Json -Compress))) }
                 }
                 "${base}document" { Send-Reply $context 200 'application/octet-stream' $latest.Bytes }
                 default { Send-Reply $context 404 'text/plain' ($utf8.GetBytes('Not found')) }

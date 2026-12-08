@@ -26,6 +26,10 @@
   /* Voice: green while following, amber while waiting for words from the script */
   body.following #marker { border-left-color: #43d17a; }
   body.waiting #marker { border-left-color: #ffb020; }
+  /* Sound from the microphone. It stays on screen while listening, also when the buttons are hidden. */
+  #meter { position: fixed; left: 16px; top: calc(var(--line) + var(--size) * .4 + 44px); width: 10px; height: 110px;
+    border: 1px solid #777; border-radius: 3px; overflow: hidden; background: #222; pointer-events: none; }
+  #meter div { position: absolute; inset: 0; transform: scaleY(0); transform-origin: bottom; background: #43d17a; transition: transform .12s linear; }
   #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px 18px;
     align-items: center; justify-content: center; padding: 12px 16px; background: #1b1b1bf2;
     transition: opacity .25s; font-size: 15px; }
@@ -63,6 +67,7 @@
 <body>
 <div id="stage"><div id="script"></div></div>
 <div id="marker" hidden></div>
+<div id="meter" role="img" aria-label="Microphone sound level" hidden><div></div></div>
 
 <div id="welcome">
   <h1>Word Prompter</h1>
@@ -649,9 +654,26 @@ function webEar() {
   };
   ear.onend = () => { if (!stopped && !problem) setTimeout(() => { if (!stopped) try { ear.start(); } catch {} }, 100); };
   ear.start();
+  // The speech service doesn't report the sound level, so measure it here for the meter.
+  let sound = null, context = null, meter = null;
+  navigator.mediaDevices?.getUserMedia({ audio: true }).then(stream => {
+    if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+    sound = stream;
+    context = new AudioContext();
+    meter = context.createAnalyser();
+    context.createMediaStreamSource(stream).connect(meter);
+  }).catch(() => {});
   return {
+    mic: () => sound?.getAudioTracks()[0]?.label || "",
+    level() {   // 0 to 100, or undefined until the microphone is on
+      if (!meter) return undefined;
+      const wave = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(wave);
+      const peak = wave.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
+      return Math.round(Math.max(0, Math.min(1, 1 + Math.log10(peak || 1e-9) / 2.5)) * 100);   // -50 dB is 0
+    },
     take() { if (problem) throw new Error(problem); return heard.splice(0); },
-    stop() { stopped = true; ear.abort(); },
+    stop() { stopped = true; ear.abort(); sound?.getTracks().forEach(t => t.stop()); context?.close(); },
   };
 }
 
@@ -665,11 +687,21 @@ async function listen() {
   };
   syncVoice();
   heardAt = 0;   // hold still until words from the script are heard
-  let ear = null;
+  let ear = null, warned = false, loudest;
+  const began = performance.now();
   try {
     if (fromLauncher) await ask("listen", "start"); else ear = webEar();
     while (current()) {
-      const heard = ear ? ear.take() : (await (await ask("heard")).json()).heard;
+      const news = ear ? { heard: ear.take(), level: ear.level(), mic: ear.mic() } : await (await ask("heard")).json(), heard = news.heard;
+      if (news.level !== undefined) {
+        loudest = Math.max(loudest || 0, news.level);
+        $("meter").hidden = false;
+        $("meter").firstChild.style.transform = `scaleY(${news.level / 100})`;
+      }
+      if (loudest < 5 && !heardAt && !warned && performance.now() - began > 5000) {
+        warned = true;
+        say(`Almost no sound is coming from the microphone${news.mic ? ' "' + news.mic + '"' : ""}. To use another one, change it in Windows Settings > System > Sound > Input, then stop and start here.`, true, 20000);
+      }
       if (!current()) break;
       for (const item of heard) if (follow.hear(item.slice(1), item[0] === "F")) heardAt = performance.now();
       document.body.classList.toggle("following", performance.now() - heardAt < 2500);
@@ -682,6 +714,7 @@ async function listen() {
   ear?.stop();
   if (turn === listening) {
     document.body.classList.remove("following", "waiting");
+    $("meter").hidden = true;
     if (fromLauncher) ask("listen", "stop").catch(() => {});
   }
 }
