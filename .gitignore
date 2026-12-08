@@ -1,0 +1,7 @@
+# Holds a path on one PC. Setup makes it.
+*.lnk
+settings.json
+# Scripts, except the made-up samples
+*.docx
+!Sample Script.docx
+!Sample Newscast.docx

@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Word Prompter</title>
+<style>
+  :root { --size: 72px; --width: 80%; --line: 35vh; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: "Segoe UI", Arial, sans-serif; }
+  #stage { position: fixed; inset: 0; overflow: hidden; }
+  #stage.mirror { transform: scaleX(-1); }
+  #script { position: absolute; top: 0; left: calc((100% - var(--width)) / 2); width: var(--width);
+    font-size: var(--size); line-height: 1.4; font-weight: 500; will-change: transform;
+    overflow-wrap: break-word; }
+  #script p { margin: 0 0 .6em; white-space: pre-wrap; min-height: .7em; }
+  #script p.heading { color: #7cc4ff; font-size: .75em; font-weight: 700; }
+  #script p.bullet { padding-left: .8em; text-indent: -.8em; }
+  #script .hl { color: #ffe14d; }
+  #script .cue { color: #9a9a9a; font-style: italic; }
+  #script .who { color: #7be08a; font-style: normal; }
+  #script p.note { color: #9a9a9a; font-size: .5em; margin-bottom: .3em; }
+  #marker { position: fixed; left: 12px; top: calc(var(--line) + var(--size) * .4); width: 0; height: 0;
+    border: 14px solid transparent; border-left: 22px solid #ff5a4f; pointer-events: none; }
+  /* Voice: green while following, amber while waiting for words from the script */
+  body.following #marker { border-left-color: #43d17a; }
+  body.waiting #marker { border-left-color: #ffb020; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px 18px;
+    align-items: center; justify-content: center; padding: 12px 16px; background: #1b1b1bf2;
+    transition: opacity .25s; font-size: 15px; }
+  body.quiet #bar { opacity: 0; pointer-events: none; }
+  body.quiet { cursor: none; }
+  button { font: inherit; color: #fff; background: #3a3a3a; border: 1px solid #5a5a5a; border-radius: 6px;
+    padding: 7px 13px; cursor: pointer; }
+  button:hover { background: #4b4b4b; }
+  button:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; }
+  button[aria-pressed="true"], .primary { background: #1769aa; border-color: #3d8fd1; }
+  .group { display: flex; align-items: center; gap: 6px; }
+  .value { min-width: 66px; text-align: center; font-variant-numeric: tabular-nums; }
+  #name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #welcome { position: fixed; inset: 0 0 70px; display: grid; place-content: center; justify-items: center;
+    gap: 16px; text-align: center; padding: 24px; font-size: 18px; line-height: 1.5; }
+  #welcome h1 { margin: 0; font-size: 34px; }
+  #welcome p { margin: 0; max-width: 560px; color: #ccc; }
+  #welcome .primary { font-size: 20px; padding: 12px 26px; }
+  #message { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); max-width: 80%;
+    padding: 10px 18px; border-radius: 6px; background: #333; font-size: 17px; }
+  #message.error { background: #9b2720; }
+  select, input { font: inherit; color: #fff; background: #3a3a3a; border: 1px solid #5a5a5a; border-radius: 6px; padding: 7px 8px; }
+  select { max-width: 230px; }
+  select:focus-visible, input:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; }
+  dialog { color: #fff; background: #222; border: 1px solid #5a5a5a; border-radius: 10px; padding: 22px; width: 360px; font-size: 16px; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { margin: 0 0 14px; font-size: 20px; }
+  dialog label { display: block; margin-bottom: 14px; }
+  dialog input { display: block; width: 100%; margin-top: 5px; }
+  dialog .group { justify-content: flex-end; }
+  #rateRemove { margin-right: auto; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="script"></div></div>
+<div id="marker" hidden></div>
+
+<div id="welcome">
+  <h1>Word Prompter</h1>
+  <p>Open a Word document (.docx), or drag one onto this page. Each time you save the document, the script here updates.</p>
+  <button class="primary" id="openBig">Open Word document</button>
+  <button id="reopen" hidden></button>
+  <p>Space starts and stops. Up and Down change the speed.</p>
+</div>
+
+<div id="bar">
+  <button id="open" title="O">Open</button>
+  <span id="name"></span>
+  <button id="play" class="primary" title="Space">Start</button>
+  <button id="voice" aria-pressed="false" title="V" hidden>Follow voice</button>
+  <button id="restart" title="Home">Back to top</button>
+  <span class="group"><label for="reader">Read rate</label> <select id="reader"></select>
+    <button id="saveRate">Save rate</button></span>
+  <span class="group">Speed <button id="slower" aria-label="Slower" title="Down arrow">&minus;</button>
+    <span class="value" id="speedValue"></span><button id="faster" aria-label="Faster" title="Up arrow">+</button></span>
+  <span class="group">Text <button id="smaller" aria-label="Smaller text" title="-">&minus;</button>
+    <span class="value" id="sizeValue"></span><button id="bigger" aria-label="Bigger text" title="+">+</button></span>
+  <span class="group">Width <button id="narrower" aria-label="Narrower text" title="[">&minus;</button>
+    <span class="value" id="widthValue"></span><button id="wider" aria-label="Wider text" title="]">+</button></span>
+  <button id="mirror" aria-pressed="false" title="M">Mirror</button>
+  <button id="full" title="F">Full screen</button>
+  <span id="left"></span>
+</div>
+<dialog id="rateDialog" aria-labelledby="rateTitle">
+  <form id="rateForm">
+    <h2 id="rateTitle">Save a read rate</h2>
+    <label>Presenter <input id="rateName" maxlength="40" required autocomplete="off"></label>
+    <label>Words per minute <input id="rateWpm" type="number" min="20" max="400" step="1" required></label>
+    <div class="group"><button type="button" id="rateRemove" hidden>Remove</button>
+      <button type="button" id="rateCancel">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+<div id="message" role="status" hidden></div>
+<input type="file" id="picker" accept=".docx" hidden>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const stage = $("stage"), script = $("script");
+
+// ---------- Settings ----------
+const settings = { wpm: 130, size: 72, width: 80, mirror: false, voice: false, readers: [], reader: "" };
+// Cuez rates are characters a second, counting five characters to a word, so each point is 12 words a minute.
+const CUEZ_WPM = 12;
+const PRESETS = [["Slow", 110], ["Normal", 130], ...[12, 13, 14, 15].map(r => ["Rate " + r, r * CUEZ_WPM])];
+let scriptRates = false;   // the script has its own read rates
+let useScript = false;     // and they set the speed,
+let sections = null;       // see getSections
+let trim = 0;              // give or take this many percent
+const fromLauncher = location.hostname === "localhost" && location.pathname.endsWith("/prompter");
+const WebSpeech = location.protocol === "https:" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+const canListen = fromLauncher || !!WebSpeech;
+let saveTimer, savedText = "";
+try { Object.assign(settings, JSON.parse(localStorage.getItem("wordPrompter") || "{}")); } catch {}
+
+let pos = 0;            // pixels of script that have passed the reading line
+let playing = false;
+let words = 0;
+let handle = null;      // file handle, when the browser can re-read the file
+let lastStamp = "";
+let wakeLock = null;
+
+// ---------- Reading .docx (a zip file holding XML) ----------
+async function unzip(buffer, wanted) {
+  const v = new DataView(buffer), bytes = new Uint8Array(buffer);
+  let end = buffer.byteLength - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("The file is incomplete or is not a .docx file.");
+  let p = v.getUint32(end + 16, true);
+  for (let n = v.getUint16(end + 10, true); n > 0; n--) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+    const nameLen = v.getUint16(p + 28, true);
+    const skip = v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    const local = v.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    if (name === wanted) {
+      const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      const data = new Blob([bytes.subarray(start, start + size)]);
+      if (method === 0) return data.text();
+      return new Response(data.stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+    }
+    p += 46 + nameLen + skip;
+  }
+  return null;
+}
+
+function parseXml(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length) throw new Error("The document's text could not be read.");
+  return doc;
+}
+
+const child = (el, name) => el && [...el.children].find(c => c.localName === name);
+const attr = (el, name) => el && [...el.attributes].find(a => a.localName === name)?.value;
+const isOn = el => !!el && !["0", "false", "off", "none"].includes(attr(el, "val"));
+
+async function readDocx(buffer) {
+  if (buffer.byteLength > 4 && new DataView(buffer).getUint32(0) === 0xd0cf11e0)
+    throw new Error("This is an older .doc file or has a password. In Word, save it as a .docx without a password.");
+  const rels = await unzip(buffer, "_rels/.rels");
+  let path = "word/document.xml";
+  if (rels) {
+    const main = [...parseXml(rels).documentElement.children]
+      .find(r => (r.getAttribute("Type") || "").endsWith("/officeDocument"));
+    if (main) path = main.getAttribute("Target").replace(/^\//, "");
+  }
+  const xml = await unzip(buffer, path);
+  if (!xml) throw new Error("This does not look like a Word document.");
+  const folder = path.slice(0, path.lastIndexOf("/") + 1);
+  const styles = readStyles(await unzip(buffer, folder + "styles.xml"));
+  const nextLabel = readNumbering(await unzip(buffer, folder + "numbering.xml"));
+  const paragraphs = [];
+  walk(parseXml(xml).documentElement, null, paragraphs, styles);
+  for (const para of paragraphs) para.label = para.list && para.text.trim() ? nextLabel(para.list) : "";
+  const script = readCuez(paragraphs);
+  while (script.length && !script[0].text.trim()) script.shift();
+  while (script.length && !script[script.length - 1].text.trim()) script.pop();
+  return script;
+}
+
+// Scripts copied from Cuez have lines such as "PROMPTER - RATE 14" above what each presenter reads.
+// Those lines set the speed. Production notes and sound bites are kept, but small, and are not timed or listened for.
+const RATE_LINE = /^PROMPTER\s*[-\u2013\u2014]\s*RATE\s+(\d+(?:\.\d+)?)$/i;
+const isBlock = line => /^(AUDIO|BOXES|BREAK|CAMERA|CLIP|FS|HALFSCREEN|LIVE|GRAPHIC|MUSIC)$/i.test(line)
+  || (line.split(/\s+/).length <= 5 && /(^FS | L3$|^L3 | CONFIG$| CHROMA$| BANNER$| HALFSCREEN$| FS( QUOTE)?$|^SOURCE FULL$)/i.test(line));
+
+function readCuez(paragraphs) {
+  if (!paragraphs.some(p => RATE_LINE.test(p.text.trim()))) return paragraphs;
+  const out = [];
+  let wpm = 0, reading = true;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i], line = para.text.trim(), rate = line.match(RATE_LINE);
+    if (rate && +rate[1] >= 4 && +rate[1] <= 33) { wpm = rate[1] * CUEZ_WPM; reading = true; continue; }
+    if (/^REPORTER$/i.test(line)) { para.note = true; reading = true; }
+    else if (/^SOT SCRIPT$/i.test(line)) { para.note = true; reading = false; }
+    else if (/^(ITEM|PART)$/i.test(line)) {
+      // "ITEM", its number and its title are separate lines. Show only the title.
+      const rest = paragraphs.slice(i + 1, i + 5).map(p => p.text.trim());
+      const at = rest.findIndex(t => t && !/^\d+$/.test(t));
+      reading = false;
+      if (at >= 0) { i += at + 1; paragraphs[i].heading = true; out.push(paragraphs[i]); }
+      continue;
+    } else if (/^ITEM\s+\d+\b/i.test(line) || para.heading) { para.heading = true; reading = false; }
+    else if (!reading || isBlock(line)) para.note = true;
+    if (!line && !reading) continue;
+    para.wpm = wpm;
+    out.push(para);
+  }
+  return out;
+}
+
+const numPrOf = pPr => {
+  const numPr = child(pPr, "numPr");
+  return numPr ? { id: attr(child(numPr, "numId"), "val"), level: attr(child(numPr, "ilvl"), "val") } : {};
+};
+
+// Returns a function that gives a style's name and list settings, including inherited ones.
+function readStyles(xml) {
+  const all = new Map();
+  if (xml) for (const s of parseXml(xml).documentElement.children)
+    if (s.localName === "style") all.set(attr(s, "styleId"), {
+      name: attr(child(s, "name"), "val") || "", base: attr(child(s, "basedOn"), "val"), ...numPrOf(child(s, "pPr")) });
+  return styleId => {
+    const found = { name: all.get(styleId)?.name || styleId };
+    for (let s = all.get(styleId), n = 0; s && n < 20; s = all.get(s.base), n++) {
+      found.id ??= s.id;
+      found.level ??= s.level;
+    }
+    return found;
+  };
+}
+
+function formatNumber(n, format) {
+  if (format === "lowerLetter" || format === "upperLetter") {
+    const s = String.fromCharCode(97 + (n - 1) % 26).repeat(Math.ceil(n / 26));
+    return format === "upperLetter" ? s.toUpperCase() : s;
+  }
+  if (format === "lowerRoman" || format === "upperRoman") {
+    let s = "";
+    for (const [value, letters] of [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"],
+      [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]])
+      while (n >= value) { s += letters; n -= value; }
+    return format === "upperRoman" ? s.toUpperCase() : s;
+  }
+  return format === "decimalZero" ? String(n).padStart(2, "0") : String(n);
+}
+
+// Word stores list rules, not the numbers themselves, so count through the document as Word does.
+function readNumbering(xml) {
+  const rules = new Map(), lists = new Map(), counts = new Map(), started = new Set();
+  if (xml) for (const el of parseXml(xml).documentElement.children) {
+    if (el.localName === "abstractNum") {
+      const levels = {};
+      for (const l of el.children) if (l.localName === "lvl") levels[attr(l, "ilvl")] = {
+        start: +(attr(child(l, "start"), "val") ?? 1), format: attr(child(l, "numFmt"), "val") || "decimal",
+        text: attr(child(l, "lvlText"), "val") ?? "" };
+      rules.set(attr(el, "abstractNumId"), levels);
+    } else if (el.localName === "num") {
+      const restarts = {};
+      for (const o of el.children) if (o.localName === "lvlOverride") {
+        const start = attr(child(o, "startOverride"), "val");
+        if (start !== undefined) restarts[attr(o, "ilvl")] = +start;
+      }
+      lists.set(attr(el, "numId"), { rule: attr(child(el, "abstractNumId"), "val"), restarts });
+    }
+  }
+  return ({ id, level }) => {
+    const list = lists.get(id), levels = list && rules.get(list.rule);
+    if (!levels?.[level]) return "\u2022 ";
+    if (!counts.has(list.rule)) counts.set(list.rule, []);
+    const count = counts.get(list.rule), key = id + ":" + level;
+    if (level in list.restarts && !started.has(key)) count[level] = list.restarts[level];
+    else count[level] = count[level] === undefined ? levels[level].start : count[level] + 1;
+    started.add(key);
+    count.length = level + 1;
+    const { format, text } = levels[level];
+    if (format === "bullet") return "\u2022 ";
+    if (format === "none" || !text) return "";
+    return text.replace(/%(\d)/g, (_, d) =>
+      formatNumber(count[d - 1] ?? levels[d - 1]?.start ?? 1, levels[d - 1]?.format)) + " ";
+  };
+}
+
+// Deleted (tracked) text, hidden text and field codes are left out.
+const SKIP = new Set(["del", "moveFrom", "Fallback", "instrText", "pPr", "rPr", "sectPr"]);
+
+function walk(node, para, out, styles) {
+  for (const el of node.children) {
+    const tag = el.localName;
+    if (SKIP.has(tag)) continue;
+    if (tag === "p" && /wordprocessingml/.test(el.namespaceURI)) {
+      const pPr = child(el, "pPr");
+      const style = styles(attr(child(pPr, "pStyle"), "val") || ""), own = numPrOf(pPr);
+      const id = own.id ?? style.id, level = +(own.level ?? style.level ?? 0);
+      const next = { runs: [], text: "", heading: /^(heading|title)/i.test(style.name),
+        list: id && id !== "0" ? { id, level } : null };
+      out.push(next);
+      walk(el, next, out, styles);
+    } else if (tag === "r" && para) {
+      const rPr = child(el, "rPr");
+      if (isOn(child(rPr, "vanish"))) continue;
+      const look = { b: isOn(child(rPr, "b")), i: isOn(child(rPr, "i")), u: isOn(child(rPr, "u")),
+        s: isOn(child(rPr, "strike")), hl: isOn(child(rPr, "highlight")) };
+      for (const part of el.children) {
+        let text = "";
+        if (part.localName === "t") text = part.textContent;
+        else if (part.localName === "tab") text = "\t";
+        else if (part.localName === "br" || part.localName === "cr") text = attr(part, "type") === "page" ? "" : "\n";
+        else if (part.localName === "noBreakHyphen") text = "-";
+        else if (!SKIP.has(part.localName)) walk(part, para, out, styles);   // text boxes
+        if (text) { para.runs.push({ text, ...look }); para.text += text; }
+      }
+    } else walk(el, para, out, styles);
+  }
+}
+
+// ---------- Showing the script ----------
+function render(paragraphs) {
+  const nodes = paragraphs.map(para => {
+    const p = document.createElement("p");
+    if (para.heading) p.classList.add("heading");
+    if (para.note) p.classList.add("note");
+    p.scriptText = para.text;
+    if (para.label) {
+      p.append(para.label);
+      if (!para.heading) { p.classList.add("bullet"); p.style.marginLeft = para.list.level * 0.8 + "em"; }
+    }
+    // Text in [square] or {curly} brackets is shown as a cue, even if Word split it into several runs.
+    let inCue = "";
+    for (const run of para.runs) {
+      for (const piece of run.text.split(/(?=[\[{])|(?<=[\]}])/)) {
+        if (!inCue && piece.startsWith("[") && para.text.includes("]")) inCue = "]";
+        if (!inCue && piece.startsWith("{") && para.text.includes("}")) inCue = "}";
+        const span = document.createElement("span");
+        span.textContent = piece;
+        if (run.b) span.style.fontWeight = "800";
+        if (run.i) span.style.fontStyle = "italic";
+        const lines = [run.u && "underline", run.s && "line-through"].filter(Boolean).join(" ");
+        if (lines) span.style.textDecoration = lines;
+        if (run.hl) span.classList.add("hl");
+        if (inCue) span.classList.add("cue");
+        if (inCue === "}") span.classList.add("who");
+        p.append(span);
+        if (inCue && piece.endsWith(inCue)) inCue = "";
+      }
+    }
+    return p;
+  });
+  script.replaceChildren(...nodes);
+  // Read time counts only what is said aloud: not headings, notes or cues.
+  const count = text => (text.match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
+  const said = paragraphs.map(p => p.heading || p.note ? 0 : count(p.text.replace(/\[[^\]]*\]|\{[^}]*\}/g, " ")));
+  const any = said.some(Boolean);
+  words = 0;
+  nodes.forEach((p, i) => {
+    p.said = any ? said[i] : count(paragraphs[i].text);
+    p.wpm = paragraphs[i].wpm || 0;
+    words += p.said;
+  });
+  scriptRates = nodes.some(p => p.wpm);
+  if (!scriptRates) useScript = false;
+  sections = null;
+}
+
+// Remember which paragraph is at the reading line, so that edits or resizing don't lose the place.
+function getPlace() {
+  const all = [...script.children];
+  let index = all.findIndex(p => p.offsetTop + p.offsetHeight > pos);
+  if (index < 0) index = all.length - 1;
+  const p = all[index];
+  return p ? { index, text: p.scriptText, part: (pos - p.offsetTop) / (p.offsetHeight || 1) } : null;
+}
+function setPlace(place) {
+  const all = [...script.children];
+  if (!place || !all.length) { pos = 0; return; }
+  let best = -1;
+  all.forEach((p, i) => {
+    if (p.scriptText === place.text &&
+        (best < 0 || Math.abs(i - place.index) < Math.abs(best - place.index))) best = i;
+  });
+  const p = all[best < 0 ? Math.min(place.index, all.length - 1) : best];
+  pos = p.offsetTop + place.part * p.offsetHeight;
+}
+
+async function load(file, keepPlace) {
+  const paragraphs = await readDocx(await file.arrayBuffer());
+  if (!paragraphs.length) throw new Error("This document has no text yet.");
+  const place = keepPlace ? getPlace() : null;
+  render(paragraphs);
+  if (!keepPlace) { useScript = scriptRates; trim = 0; }
+  setPlace(place);
+  showReaders();
+  findSpokenWords();
+  syncVoice();
+  $("welcome").hidden = true;
+  $("marker").hidden = false;
+  $("name").textContent = $("name").title = file.name;
+  document.title = file.name + " - Word Prompter";
+  draw();
+}
+
+// ---------- Opening files and watching for saves ----------
+const stampOf = file => file.lastModified + ":" + file.size;
+
+async function openFile(file, newHandle) {
+  try {
+    setPlaying(false);
+    await load(file, false);
+    handle = newHandle || null;
+    lastStamp = stampOf(file);
+    if (handle?.fromLauncher) return;
+    if (handle) remember(handle);
+    else say("Opened. This browser can't watch the file, so open it again after you edit it.");
+  } catch (e) { say(e.message, true); }
+}
+
+async function pick() {
+  if (!window.showOpenFilePicker) { $("picker").click(); return; }
+  try {
+    const [h] = await showOpenFilePicker({ types: [{ description: "Word document",
+      accept: { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] } }] });
+    await openFile(await h.getFile(), h);
+  } catch (e) { if (e.name !== "AbortError") say("Could not open the file. " + e.message, true); }
+}
+
+let checking = false, failures = 0;
+async function checkForSave() {
+  if (!handle || checking) return;
+  checking = true;
+  const current = handle;
+  try {
+    const file = await current.getFile();
+    if (stampOf(file) !== lastStamp) {
+      await load(file, true);
+      lastStamp = stampOf(file);
+      if (!playing) say("Updated from Word");
+    }
+    failures = 0;
+  } catch (e) {
+    // Word and OneDrive briefly lock or replace the file while saving, so only report a lasting problem, and never over a script being read.
+    if (++failures % 8 === 0 && !playing && current === handle) say("Can't read the latest save, so this is the earlier version. " + e.message, true);
+  } finally { checking = false; }
+}
+setInterval(checkForSave, 1000);
+
+function store(mode, action) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("wordPrompter", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("files");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const r = action(req.result.transaction("files", mode).objectStore("files"));
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    };
+  });
+}
+const remember = h => store("readwrite", s => s.put(h, "last")).catch(() => {});
+store("readonly", s => s.get("last")).then(h => {
+  if (!h) return;
+  $("reopen").textContent = "Reopen " + h.name;
+  $("reopen").hidden = false;
+  $("reopen").onclick = async () => {
+    try {
+      if (await h.requestPermission({ mode: "read" }) === "granted") await openFile(await h.getFile(), h);
+    } catch { say("That file could not be found. It may have been moved or renamed.", true); }
+  };
+}).catch(() => {});
+
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", async e => {
+  e.preventDefault();
+  const item = [...e.dataTransfer.items].find(i => i.kind === "file");
+  if (!item) return;
+  const file = item.getAsFile();
+  const pending = item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : null;
+  openFile(file, await pending);
+});
+$("picker").onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ""; };
+
+// ---------- Voice: finding the presenter's place from the words heard ----------
+const COMMON = new Set(("a an and are as at be but by for from had has have he her his i if in is it its of on or our she so " +
+  "that the their them then there they this to up was we were what when which who will with you your not no do one all out").split(" "));
+const toWords = text => text.toLowerCase().replace(/[‘’]/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ")
+  .split(" ").map(w => w.replace(/^'+|'+$/g, "")).filter(Boolean);
+
+function closeEnough(a, b) {   // misheard endings and small slips, e.g. "loaf" / "loaves" is not, "byte" / "bite" is
+  const longest = Math.max(a.length, b.length), limit = Math.floor(longest / 3);
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > limit) return false;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length] <= limit;
+}
+
+// Keeps the place while the presenter reads, holds it through ad libs, and finds it again anywhere in the script.
+class Follower {
+  constructor(words) { this.words = words; this.seen = new Map(); this.moveTo(-1); this.utterance = []; this.skip = 0; }
+
+  moveTo(index) {   // the operator moved the script, so forget what was heard before that
+    this.at = index;
+    this.tail = [];
+    this.skip = this.utterance?.length || 0;
+    this.maybe = null;
+  }
+
+  // text is everything heard so far in this phrase; isFinal means the phrase has ended. Returns true if it matched.
+  hear(text, isFinal) {
+    this.utterance = toWords(text);
+    const heard = [...this.tail, ...this.utterance.slice(this.skip)].slice(-12);
+    const matched = this.utterance.length > this.skip && this.place(heard, isFinal);
+    if (isFinal) { this.tail = heard; this.utterance = []; this.skip = 0; }
+    return matched;
+  }
+
+  worth(heardWord) {   // how much hearing this word counts at each place in the script
+    let row = this.seen.get(heardWord);
+    if (!row) {
+      const known = new Map();
+      row = this.words.map(w => {
+        if (!known.has(w)) known.set(w, w === heardWord ? (COMMON.has(w) ? 0.35 : 1) : closeEnough(w, heardWord) ? 0.6 : 0);
+        return known.get(w);
+      });
+      if (this.seen.size > 2000) this.seen.clear();
+      this.seen.set(heardWord, row);
+    }
+    return row;
+  }
+
+  place(heard, isFinal) {
+    const n = this.words.length, MISS = 0.4;
+    let score = new Float32Array(n + 1), count = new Uint8Array(n + 1), best = null;
+    heard.forEach((word, i) => {
+      const worth = this.worth(word), nextScore = new Float32Array(n + 1), nextCount = new Uint8Array(n + 1);
+      const unused = heard.length - 1 - i;   // the last few words may be misheard or an ad lib
+      for (let j = 1; j <= n; j++) {
+        const w = worth[j - 1];
+        let s = score[j - 1] + (w || -MISS), c = count[j - 1] + (w ? 1 : 0);
+        if (score[j] - MISS > s) { s = score[j] - MISS; c = count[j]; }
+        if (nextScore[j - 1] - MISS > s) { s = nextScore[j - 1] - MISS; c = nextCount[j - 1]; }
+        if (s <= 0) continue;
+        nextScore[j] = s;
+        nextCount[j] = c;
+        if (!w || unused > 4) continue;
+        if (w < 0.6 && !(i && j > 1 && this.worth(heard[i - 1])[j - 2])) continue;   // "the" alone proves nothing
+        const away = j - 1 - this.at;
+        const zone = away >= -3 && away <= 20 ? 0 : away >= -40 && away <= 60 ? 1 : 2;
+        const value = s - unused * 0.3 - [0, 0.7, 1.5][zone];
+        if (s >= [1.6, 2.4, 3.2][zone] && c >= [2, 3, 4][zone] && (!best || value > best.value))
+          best = { value, index: j - 1, zone };
+      }
+      score = nextScore;
+      count = nextCount;
+    });
+    if (!best) return false;
+    if (best.zone > 0) {   // a jump must be heard twice, or be in a finished phrase
+      const agrees = this.maybe !== null && best.index >= this.maybe && best.index - this.maybe <= 5;
+      this.maybe = best.index;
+      if (!agrees && !isFinal) return false;
+    }
+    this.maybe = null;
+    if (best.zone > 0 || best.index > this.at) this.at = best.index;
+    return true;
+  }
+}
+
+let follow = new Follower([]), spots = [];   // spots: where each spoken word is on the page
+let heardAt = 0, listening = 0;
+
+function findSpokenWords() {
+  const spoken = [];
+  spots = [];
+  for (const p of script.children) {
+    if (p.matches(".heading, .note")) {
+      if (spots.length) spots[spots.length - 1].last = true;   // a story ends here
+      continue;
+    }
+    for (const span of p.children) {
+      if (span.classList.contains("cue") || !span.firstChild) continue;
+      for (const m of span.textContent.matchAll(/[^\s\-\u2013\u2014\/]+/g))
+        for (const word of toWords(m[0])) {
+          spoken.push(word);
+          spots.push({ node: span.firstChild, start: m.index, end: m.index + m[0].length });
+        }
+    }
+  }
+  follow = new Follower(spoken);
+}
+function spotPos(index, startOfLine) {   // the scroll position that puts this word at the reading line
+  const range = document.createRange(), { node, start, end } = spots[index];
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const word = range.getBoundingClientRect(), all = script.getBoundingClientRect();
+  const across = settings.mirror ? (all.right - word.left) / all.width : (word.right - all.left) / all.width;
+  return word.top - all.top + (startOfLine ? 0 : Math.max(0, Math.min(1, across)) * settings.size * 0.9);
+}
+// Where to scroll to. When a story is finished, bring up the next one so the presenter can see what to say.
+function voiceTarget() {
+  const showNext = index => spotPos(index, true);
+  if (follow.at < 0) return spots.length ? showNext(0) : pos;
+  const quiet = performance.now() - heardAt;
+  for (let i = follow.at; i < Math.min(follow.at + 4, spots.length - 1); i++)   // its last words may be misheard
+    if (spots[i].last && quiet > (i === follow.at ? 700 : 2500)) return showNext(i + 1);
+  return heardAt ? spotPos(follow.at) : pos;
+}
+function syncVoice() {   // after the operator moves the script, listen from there
+  let low = 0, high = spots.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (spotPos(mid) < pos) low = mid + 1; else high = mid;
+  }
+  follow.moveTo(low - 1);
+}
+const usingVoice = () => canListen && settings.voice;
+
+// The installed prompter asks its helper on this PC. The web version uses the browser's online speech service.
+function webEar() {
+  const heard = [];
+  let problem = "", stopped = false;
+  const ear = new WebSpeech();
+  ear.continuous = ear.interimResults = true;
+  ear.lang = "en-US";
+  ear.onresult = e => {
+    let soFar = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const text = e.results[i][0].transcript;
+      if (e.results[i].isFinal) heard.push("F" + text); else soFar += " " + text;
+    }
+    if (soFar) heard.push("h" + soFar);
+  };
+  ear.onerror = e => {
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    problem = { "not-allowed": "The browser isn't allowed to use the microphone.", "audio-capture": "No microphone was found.",
+      network: "The browser's speech service can't be reached. Use the installed version when there is no internet." }[e.error]
+      || "The browser's speech service isn't available (" + e.error + ").";
+  };
+  ear.onend = () => { if (!stopped && !problem) setTimeout(() => { if (!stopped) try { ear.start(); } catch {} }, 100); };
+  ear.start();
+  return {
+    take() { if (problem) throw new Error(problem); return heard.splice(0); },
+    stop() { stopped = true; ear.abort(); },
+  };
+}
+
+async function listen() {
+  const turn = ++listening, current = () => turn === listening && playing && usingVoice();
+  const ask = async (name, body) => {
+    const reply = await fetch(name, body ? { method: "POST", body } : { cache: "no-store" })
+      .catch(() => { throw new Error("The prompter was closed in the background. Start it again from the document."); });
+    if (!reply.ok) throw new Error(await reply.text());
+    return reply;
+  };
+  syncVoice();
+  heardAt = 0;   // hold still until words from the script are heard
+  let ear = null;
+  try {
+    if (fromLauncher) await ask("listen", "start"); else ear = webEar();
+    while (current()) {
+      const heard = ear ? ear.take() : (await (await ask("heard")).json()).heard;
+      if (!current()) break;
+      for (const item of heard) if (follow.hear(item.slice(1), item[0] === "F")) heardAt = performance.now();
+      document.body.classList.toggle("following", performance.now() - heardAt < 2500);
+      document.body.classList.toggle("waiting", performance.now() - heardAt >= 2500);
+      await new Promise(done => setTimeout(done, 120));
+    }
+  } catch (e) {
+    if (current()) { setPlaying(false); say("Follow voice stopped. " + e.message, true); }
+  }
+  ear?.stop();
+  if (turn === listening) {
+    document.body.classList.remove("following", "waiting");
+    if (fromLauncher) ask("listen", "stop").catch(() => {});
+  }
+}
+
+// ---------- Scrolling ----------
+const endPos = () => script.offsetHeight;
+// The script is timed in sections, one for each stretch read at the same rate.
+function getSections() {
+  if (sections) return sections;
+  const list = [];
+  for (const p of script.children) {
+    const last = list[list.length - 1], quiet = scriptRates && p.matches(".heading, .note");
+    if (last && last.quiet === quiet && (quiet || last.wpm === p.wpm)) last.said += p.said;
+    else list.push({ top: list.length ? p.offsetTop : 0, quiet, wpm: p.wpm, said: p.said });
+  }
+  list.forEach((s, i) => { s.height = (list[i + 1]?.top ?? script.offsetHeight) - s.top; });
+  return sections = list;
+}
+const sectionAt = y => getSections().findLast(s => s.top <= y) || getSections()[0];
+const wpmOf = s => useScript && s.wpm ? s.wpm * (1 + trim / 100) : settings.wpm;
+const secondsOf = s => s.said / wpmOf(s) * 60;
+function currentWpm() {
+  if (!useScript) return settings.wpm;
+  const here = sectionAt(pos), list = getSections();
+  const s = here && !here.said ? list.slice(list.indexOf(here)).find(x => x.said) || here : here;
+  return s ? Math.round(wpmOf(s)) : settings.wpm;
+}
+function pxPerSecond() {
+  const s = sectionAt(pos);
+  if (!s || !words) return 0;
+  if (s.said) return s.height / secondsOf(s);
+  const spoken = getSections().filter(x => x.said);   // notes between stories pass at the average speed
+  return spoken.reduce((n, x) => n + x.height, 0) / spoken.reduce((n, x) => n + secondsOf(x), 0);
+}
+function readTime(from) {   // seconds of reading after this position
+  return getSections().reduce((n, s) =>
+    n + secondsOf(s) * Math.max(0, Math.min(1, (s.top + s.height - from) / (s.height || 1))), 0);
+}
+
+function draw() {
+  pos = Math.max(0, Math.min(pos, endPos()));
+  script.style.transform = `translateY(${innerHeight * 0.35 - pos}px)`;
+  const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  $("left").textContent = words ? `${clock(Math.round(readTime(pos)))} left of ${clock(Math.round(readTime(0)))}` : "";
+  $("speedValue").textContent = currentWpm() + " wpm";
+  $("left").title = words ? words + " spoken words" : "";
+}
+
+let previous = 0;
+function tick(now) {
+  if (!playing) return;
+  const ms = Math.min(now - previous, 250);
+  if (!usingVoice()) pos += pxPerSecond() * ms / 1000;
+  else pos += (voiceTarget() - pos) * (1 - Math.exp(-ms / 450));
+  previous = now;
+  draw();
+  if (pos >= endPos()) setPlaying(false); else requestAnimationFrame(tick);
+}
+
+async function setPlaying(on) {
+  if (on && !words) return;
+  if (on === playing) return;
+  if (on && pos >= endPos()) pos = 0;
+  playing = on;
+  $("play").textContent = on ? "Pause" : "Start";
+  wake();
+  if (on) {
+    previous = performance.now();
+    requestAnimationFrame(tick);
+    if (usingVoice()) listen();
+    try { const lock = await navigator.wakeLock?.request("screen"); if (playing) wakeLock = lock; else lock?.release(); } catch {}
+  } else { wakeLock?.release(); wakeLock = null; }
+}
+
+function jump(direction, selector) {
+  const tops = [...script.querySelectorAll(selector)].filter(p => p.textContent.trim()).map(p => p.offsetTop);
+  const target = direction > 0 ? tops.find(t => t > pos + 2) : tops.reverse().find(t => t < pos - 20);
+  pos = target ?? (direction > 0 ? pos : 0);
+  draw();
+  syncVoice();
+}
+const jumpSection = d => jump(d, script.querySelector("p.heading") ? "p.heading" : "p");
+
+// ---------- Controls ----------
+function change(key, step, min, max) {
+  settings[key] = Math.max(min, Math.min(max, settings[key] + step));
+  apply();
+}
+function changeSpeed(step) {   // words a minute, or percent when the script sets the rates
+  if (!useScript) { change("wpm", step, 20, 400); return; }
+  trim = Math.max(-50, Math.min(100, trim + step));
+  apply();
+}
+function apply() {
+  const place = getPlace();
+  sections = null;
+  document.documentElement.style.setProperty("--size", settings.size + "px");
+  document.documentElement.style.setProperty("--width", settings.width + "%");
+  stage.classList.toggle("mirror", settings.mirror);
+  $("mirror").setAttribute("aria-pressed", settings.mirror);
+  $("voice").setAttribute("aria-pressed", settings.voice);
+  $("voice").hidden = !canListen;
+  $("sizeValue").textContent = settings.size;
+  $("widthValue").textContent = settings.width + "%";
+  showReaders();
+  saveSettings();
+  if (place) setPlace(place);
+  draw();
+}
+
+// ---------- Read rates ----------
+function showReaders() {
+  const option = (label, value) => new Option(label, value);
+  const group = (label, options) => {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    g.append(...options);
+    return g;
+  };
+  const reader = settings.readers.find(r => r.name === settings.reader && r.wpm === settings.wpm);
+  const preset = PRESETS.find(([, wpm]) => wpm === settings.wpm);
+  const list = [];
+  if (scriptRates) list.push(option(trim ? `From script (${trim > 0 ? "+" : ""}${trim}%)` : "From script", "s"));
+  if (!useScript && !reader && !preset) list.push(option(`Custom (${settings.wpm})`, ""));
+  if (settings.readers.length)
+    list.push(group("Presenters", settings.readers.map(r => option(`${r.name} (${r.wpm})`, "r:" + r.name))));
+  list.push(group("Presets", PRESETS.map(([name, wpm]) => option(`${name} (${wpm})`, "p:" + wpm))));
+  $("reader").replaceChildren(...list);
+  $("reader").value = useScript ? "s" : reader ? "r:" + reader.name : preset ? "p:" + preset[1] : "";
+}
+$("reader").onchange = e => {
+  const value = e.target.value;
+  useScript = value === "s";
+  trim = 0;
+  if (value.startsWith("r:")) {
+    settings.reader = value.slice(2);
+    settings.wpm = settings.readers.find(r => r.name === settings.reader).wpm;
+  } else if (value.startsWith("p:")) { settings.reader = ""; settings.wpm = +value.slice(2); }
+  apply();
+  e.target.blur();   // so that Space and the arrow keys control the prompter again
+};
+
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const typedReader = () => settings.readers.find(r => sameName(r.name, $("rateName").value));
+$("rateName").oninput = () => { $("rateRemove").hidden = !typedReader(); };
+$("saveRate").onclick = () => {
+  setPlaying(false);
+  $("rateName").value = settings.reader;
+  $("rateWpm").value = currentWpm();
+  $("rateName").oninput();
+  $("rateDialog").showModal();
+  $("rateName").select();
+};
+$("rateCancel").onclick = () => $("rateDialog").close();
+$("rateRemove").onclick = () => {
+  const gone = typedReader();
+  settings.readers = settings.readers.filter(r => r !== gone);
+  if (settings.reader === gone.name) settings.reader = "";
+  $("rateDialog").close();
+  apply();
+};
+$("rateForm").onsubmit = e => {
+  e.preventDefault();
+  const name = $("rateName").value.trim(), wpm = +$("rateWpm").value;
+  if (!name) { $("rateName").value = ""; $("rateForm").reportValidity(); return; }
+  settings.readers = [...settings.readers.filter(r => !sameName(r.name, name)), { name, wpm }]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  settings.reader = name;
+  settings.wpm = wpm;
+  useScript = false;
+  $("rateDialog").close();
+  apply();
+};
+
+// The launcher keeps settings in a file, because the browser's own storage differs between open prompters.
+function saveSettings() {
+  const text = JSON.stringify(settings);
+  if (text === savedText) return;
+  const first = !savedText;
+  savedText = text;
+  if (first) return;
+  try { localStorage.setItem("wordPrompter", text); } catch {}
+  if (!fromLauncher) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const reply = await fetch("settings", { method: "POST", body: text, keepalive: true }).catch(() => null);
+    if (!reply?.ok && !playing) say("Your settings could not be saved for next time.", true);
+  }, 300);
+}
+
+const actions = {
+  open: pick, openBig: pick,
+  play: () => setPlaying(!playing),
+  restart: () => { pos = 0; draw(); syncVoice(); },
+  voice: () => {
+    if (!canListen) return;
+    settings.voice = !settings.voice;
+    if (settings.voice && !fromLauncher && !playing)
+      say("On the web, Follow voice may send microphone sound to your browser's speech service. The installed version keeps it on the PC.", false, 9000);
+    apply();
+    if (playing && settings.voice) listen();
+  },
+  slower: () => changeSpeed(-5), faster: () => changeSpeed(5),
+  smaller: () => change("size", -4, 24, 200), bigger: () => change("size", 4, 24, 200),
+  narrower: () => change("width", -5, 30, 95), wider: () => change("width", 5, 30, 95),
+  mirror: () => { settings.mirror = !settings.mirror; apply(); },
+  full: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}),
+};
+for (const [id, run] of Object.entries(actions)) $(id).onclick = run;
+
+const keys = {
+  " ": actions.play, ArrowUp: actions.faster, ArrowDown: actions.slower,
+  ArrowLeft: () => jump(-1, "p"), ArrowRight: () => jump(1, "p"),
+  PageUp: () => jumpSection(-1), PageDown: () => jumpSection(1),
+  Home: actions.restart, "+": actions.bigger, "=": actions.bigger, "-": actions.smaller,
+  "[": actions.narrower, "]": actions.wider, m: actions.mirror, v: actions.voice, f: actions.full, o: actions.open,
+};
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if ($("rateDialog").open || e.target.closest?.("select, input")) return;
+  const run = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!run) return;
+  e.preventDefault();
+  if (e.repeat && [" ", "m", "v", "f", "o"].includes(e.key.toLowerCase())) return;
+  run();
+});
+// A focused button would otherwise also react when Space is released.
+addEventListener("keyup", e => { if (e.key === " " && !$("rateDialog").open) e.preventDefault(); });
+addEventListener("wheel", e => {
+  if (e.ctrlKey) return;
+  pos += e.deltaY * (e.deltaMode === 1 ? 30 : 1);
+  draw();
+  syncVoice();
+}, { passive: true });
+
+let resizePlace = null;
+new ResizeObserver(() => { sections = null; if (resizePlace) setPlace(resizePlace); draw(); }).observe(stage);
+setInterval(() => { resizePlace = getPlace(); }, 200);
+
+let quietTimer;
+function wake() {
+  document.body.classList.remove("quiet");
+  clearTimeout(quietTimer);
+  if (playing) quietTimer = setTimeout(() => document.body.classList.add("quiet"), 2000);
+}
+addEventListener("mousemove", wake);
+
+let messageTimer;
+function say(text, isError, ms) {
+  $("message").textContent = text;
+  $("message").classList.toggle("error", !!isError);
+  $("message").hidden = false;
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => { $("message").hidden = true; }, ms || (isError ? 9000 : 3000));
+}
+
+apply();
+// On the web, keep a copy so the page still opens when the internet is down.
+if (location.protocol === "https:") navigator.serviceWorker?.register("sw.js").catch(() => {});
+
+// ---------- Started from a document by Start-Prompter.ps1 ----------
+// The launcher serves this page and the one document it was given, on this computer only.
+if (fromLauncher) {
+  let file = null;
+  const served = { fromLauncher: true, async getFile() {
+    const get = async name => {
+      const reply = await fetch(name, { cache: "no-store" })
+        .catch(() => { throw new Error("The prompter was closed in the background. Start it again from the document."); });
+      if (!reply.ok) throw new Error("The document may have been moved, renamed or locked.");
+      return reply;
+    };
+    const info = await (await get("info")).json();
+    if (!file || file.lastModified !== info.modified || file.size !== info.size)
+      file = new File([await (await get("document")).blob()], info.name, { lastModified: info.modified });
+    return file;
+  } };
+  (async () => {
+    try {
+      const reply = await fetch("settings", { cache: "no-store" });
+      if (reply.ok) { Object.assign(settings, await reply.json()); savedText = ""; apply(); }
+    } catch {}   // keep the settings this browser already has
+    try { await openFile(await served.getFile(), served); } catch (e) { say(e.message, true); }
+  })();
+}
+</script>
+</body>
+</html>
