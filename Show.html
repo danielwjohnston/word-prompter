@@ -80,8 +80,8 @@
   dialog p { color: var(--dim); }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .buttons .last { margin-left: auto; }
-  #list div, #sharedList div { display: flex; gap: 8px; margin-bottom: 6px; }
-  #list .pick, #sharedList .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  #list div, #sharedList div, #joinList div { display: flex; gap: 8px; margin-bottom: 6px; }
+  #list .pick, #sharedList .pick, #joinList .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   #share.ok { border-color: #3c7a48; }
   #share.bad { background: #6b4300; border-color: #c98a1d; }
   .who { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: #5b3d8f; color: #fff; font-size: 12px; font-weight: 400; }
@@ -126,7 +126,7 @@
   <input id="name" aria-label="Show name" maxlength="80" autocomplete="off">
   <button id="shows">Shows...</button>
   <span id="status"></span>
-  <button id="share">Share...</button>
+  <button id="share">Not shared</button>
   <button id="saveCopy" title="Saves the show as a file you can keep, or carry to another laptop">Save show</button>
   <button id="openFile" title="Opens a show file made with Save show. You can also drop the file on this page.">Open a saved show...</button>
   <button id="print">Print...</button>
@@ -188,7 +188,8 @@
   </form>
   <div id="signedIn">
     <p id="account"></p>
-    <div id="notShared"><p>This show is only on this laptop.</p><button id="shareThis" class="primary">Share this show</button></div>
+    <div id="joinList"></div>
+    <div id="notShared"><h3>Or share your own</h3><p id="ownShow"></p><button id="shareThis">Share this show</button></div>
     <div id="isShared">
       <h3>People on this show</h3>
       <div id="peopleList"></div>
@@ -703,7 +704,7 @@ function use(next) {
 }
 $("name").oninput = () => { show.name = $("name").value.trim() || "Show"; document.title = show.name + " - Show builder"; save(); };
 function drawShows() {
-  drawShared();
+  drawShared($("sharedList"));
   $("list").replaceChildren(...savedShows().map(s => {
     const line = make("div"), when = new Date(s.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     const pick = make("button", "pick", `${s.name}  (${when})`), gone = make("button", "plain", "Delete");
@@ -922,8 +923,8 @@ async function syncNow() {
 }
 function setNet(text, bad, why = "") {
   $("share").textContent = text;
-  $("share").className = cloud ? bad ? "bad" : "ok" : "";
-  $("share").title = why || (cloud ? "Who is on this show" : "Work on this show from several laptops");
+  $("share").className = cloud && !bad ? "ok" : "bad";
+  $("share").title = why || (cloud ? "Who is on this show" : "This show is only on this laptop. Click to sign in, open a shared show, or share this one.");
 }
 // Browsers slow down the timers of a window that is behind another one, such as the prompter, but not those of a worker.
 const ticker = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 1500)"], { type: "text/javascript" })));
@@ -935,7 +936,7 @@ function openCloud() {
   stopLeading();
   cloud = readJson(CLOUD + show.id);
   people = [];
-  setNet(cloud ? "Connecting..." : "Share...", false);
+  setNet(cloud ? "Connecting..." : "Not shared", false);
   if (!cloud) return;
   const { id } = show, quit = new AbortController();
   let done = () => {};
@@ -951,7 +952,7 @@ function openCloud() {
 addEventListener("storage", e => {
   if (e.key === CLOUD + show.id && !leading) {
     cloud = readJson(e.key);
-    setNet(cloud ? viewing() ? "Shared (view only)" : "Shared" : "Share...", false);
+    setNet(cloud ? viewing() ? "Shared (view only)" : "Shared" : "Not shared", false);
     totals();
   }
 });
@@ -973,6 +974,8 @@ function drawShare() {
   if (!me) return;
   $("account").textContent = "Signed in as " + me.email;
   $("notShared").hidden = !!cloud;
+  $("joinList").hidden = !!cloud;
+  $("ownShow").textContent = `"${show.name}" is only on this laptop.`;
   $("isShared").hidden = !cloud;
   const owner = cloud?.role === "owner";
   $("addPerson").hidden = $("deleteShared").hidden = !owner;
@@ -1004,14 +1007,14 @@ async function caughtUp() {   // waits for one full exchange that starts now
   while (syncing) await new Promise(done => setTimeout(done, 100));
   await syncNow();
 }
-$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); $("shareDialog").showModal(); };
+$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
 $("closeShare").onclick = () => $("shareDialog").close();
 $("signIn").onsubmit = e => {
   e.preventDefault();
   attempt(async () => {
     keepSession(await ask("/auth/v1/token?grant_type=password", { email: $("email").value.trim(), password: $("password").value }));
     $("password").value = "";
-    if (cloud) await caughtUp();
+    if (cloud) await caughtUp(); else drawShared($("joinList"));
   });
 };
 $("shareThis").onclick = () => attempt(async () => {
@@ -1057,23 +1060,25 @@ $("signOut").onclick = () => attempt(async () => {
   localStorage.removeItem("session");
   leave(shared.map(s => s.id));
 });
-async function drawShared() {
-  const box = $("sharedList");
-  if (!session()) { box.replaceChildren(make("p", "", "To open a show someone shared with you, close this and use Share.")); return; }
+async function drawShared(box) {
+  if (!session()) { box.replaceChildren(make("p", "", "To open a show someone shared with you, close this and click Not shared at the top.")); return; }
   box.replaceChildren(make("h3", "", "Shared with you"), make("p", "", "Looking..."));
   let list;
   try { list = await call("list_shows"); } catch { box.lastChild.textContent = "The shared shows can't be reached right now. The ones you opened before are below."; return; }
   if (!list.length) { box.lastChild.textContent = "None yet."; return; }
   box.replaceChildren(box.firstChild, ...list.map(s => {
-    const line = make("div"), pick = make("button", "pick", `${s.name}  (${ROLES[s.role]})`);
+    const line = make("div"), pick = make("button", "pick", `${s.name}  (${ROLES[s.role]})`), open = make("button", "primary", "Open");
     pick.onclick = () => {
       $("showsDialog").close();
+      $("shareDialog").close();
       if (s.id === show.id && cloud) return;
       if (!readJson(CLOUD + s.id)) localStorage.setItem(CLOUD + s.id, JSON.stringify({ role: "viewer", seq: 0, info: null, infoSeq: 0, base: {}, sent: [] }));   // view only until the show is here
       use(readShow(s.id) || { kind: "show", id: s.id, name: String(s.name), saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: [[]] });
       save();
     };
-    line.append(pick);
+    open.setAttribute("aria-label", "Open " + s.name);
+    open.onclick = pick.onclick;
+    line.append(pick, open);
     return line;
   }));
 }
