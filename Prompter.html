@@ -22,8 +22,9 @@
   #script .who { color: #7be08a; font-style: normal; }
   #script p.note { color: #9a9a9a; font-size: .5em; margin-bottom: .3em; }
   #script p.heading.quiet { font-size: .5em; margin-bottom: .3em; }   /* nothing to read in this one */
+  #script p.end { color: #ff5a4f; font-size: .6em; font-weight: 700; text-align: center; border-top: 8px solid #e0261b; padding-top: .3em; }
   /* The Show menu */
-  .hide-titles p.heading:not(.quiet), .hide-empty p.empty, .hide-blocks p.note:not(.sot), .hide-sot p.sot,
+  .hide-titles p.heading:not(.quiet), .hide-empty p.empty, .hide-blocks p.note:not(.sot, .end), .hide-sot p.sot,
   .hide-cues .cue:not(.who), .hide-names .who, .hide-cues p.cues:not(:has(.who)), .hide-names p.cues:not(:has(.cue:not(.who))),
   .hide-cues.hide-names p.cues { display: none; }
   #marker { position: fixed; left: 12px; top: calc(var(--line) + var(--size) * .4); width: 0; height: 0;
@@ -442,6 +443,17 @@ function render(paragraphs) {
     p.wpm = paragraphs[i].wpm || 0;
     words += p.said;
   });
+  // A line after the last words to read, and after any cues that belong to them.
+  let last = nodes.findLast(p => p.said);
+  while (last?.nextElementSibling?.matches(".cues")) last = last.nextElementSibling;
+  if (last) {
+    const end = document.createElement("p");
+    end.className = "note end";
+    end.textContent = end.scriptText = "END OF RUNDOWN";
+    end.said = 0;
+    end.wpm = last.wpm;
+    last.after(end);
+  }
   scriptRates = nodes.some(p => p.wpm);
   if (!scriptRates) useScript = false;
   sections = path = null;
@@ -717,12 +729,6 @@ function trackPace(now) {
   if (said > 0 && said <= 20 && seconds < 2) pace += (Math.min(said / seconds, 5) - pace) * (1 - Math.exp(-seconds / 1.5));
   paced = { at: follow.at, time: now };
 }
-// After the last words in the script: the next item, such as a break, or just past the words if there is none.
-function afterLast() {
-  let p = spots[spots.length - 1].node.parentElement.closest("p").nextElementSibling;
-  while (p && !(p.matches(".heading") && p.offsetHeight)) p = p.nextElementSibling;
-  return p ? p.offsetTop : endPos() - settings.size * 0.5;   // not the very end, which would stop the prompter
-}
 // When a story is finished, bring up the next one so the presenter can see what to say.
 function voiceTarget() {
   const { tops, at } = getPath();
@@ -732,7 +738,7 @@ function voiceTarget() {
   const finished = last === follow.at || (heardAt && last - follow.at < 4 && performance.now() - heardAt > 2500);   // its last words may be misheard
   if (settings.autoNext && finished) {
     if (last < spots.length - 1) return tops[last + 1];
-    if (heardAt) return afterLast();
+    if (heardAt) return script.querySelector("p.end").offsetTop;
   }
   if (!heardAt) return pos;
   // Recognizing a word and moving to it take about a second together, so aim that far ahead, within the story.
@@ -930,7 +936,7 @@ function getSections() {
   if (sections) return sections;
   const list = [];
   for (const p of script.children) {
-    const last = list[list.length - 1], quiet = scriptRates && p.matches(".heading, .note");
+    const last = list[list.length - 1], quiet = p.matches(scriptRates ? ".heading, .note" : ".end");
     if (last && last.quiet === quiet && (quiet || last.wpm === p.wpm)) last.said += p.said;
     else list.push({ top: list.length ? topOf(p) : 0, quiet, wpm: p.wpm, said: p.said });
   }
