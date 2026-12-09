@@ -9,7 +9,9 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
     font-family: "Segoe UI", Arial, sans-serif; }
-  #stage { position: fixed; inset: 0; overflow: hidden; }
+  /* The script is moved by hand (mouse or finger) as well as by the read rate and the voice. */
+  #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
   #stage.mirror { transform: scaleX(-1); }
   #script { position: absolute; top: 0; left: calc((100% - var(--width)) / 2); width: var(--width);
     font-size: var(--size); line-height: 1.4; font-weight: 500; will-change: transform;
@@ -88,13 +90,13 @@
   <p>Open a Word document (.docx), or drag one onto this page. Each time you save the document, the script here updates.</p>
   <button class="primary" id="openBig">Open Word document</button>
   <button id="reopen" hidden></button>
-  <p>Space starts and stops. Up and Down change the speed.</p>
+  <p>The prompter is on as soon as a script opens. Drag or scroll the text to move it. Space turns auto scroll on and off; Up and Down change its speed.</p>
 </div>
 
 <div id="bar">
   <button id="open" title="O">Open</button>
   <span id="name"></span>
-  <button id="play" class="primary" title="Space">Start (Space)</button>
+  <button id="play" aria-pressed="false" title="Space. Moves the script at the read rate. The text can always be dragged or scrolled by hand.">Auto scroll</button>
   <button id="voice" aria-pressed="false" title="V" hidden>Follow voice</button>
   <button id="autoNext" aria-pressed="true" title="A. When this is off, the script only moves when it hears the presenter read it." hidden>Auto next story</button>
   <select id="mic" aria-label="Microphone" title="Microphone" hidden></select>
@@ -159,6 +161,9 @@ let saveTimer, savedText = "";
 try { Object.assign(settings, JSON.parse(localStorage.getItem("wordPrompter") || "{}")); } catch {}
 
 let pos = 0;            // pixels of script that have passed the reading line
+// The prompter is on (live) whenever it has a script: it can be moved by hand, follows the voice when that is on, and keeps
+// the screen awake. "playing" is only auto scroll at the read rate, which Space turns on and off.
+let live = false;
 let playing = false;
 let words = 0;
 let handle = null;      // file handle, when the browser can re-read the file
@@ -594,6 +599,7 @@ async function load(file, keepPlace) {   // returns whether the script changed
   $("name").textContent = $("name").title = file.name;
   document.title = file.name + " - Word Prompter";
   draw();
+  goLive();
   return true;
 }
 
@@ -945,9 +951,8 @@ async function startMic() {
   addEventListener("pointerdown", () => { if (!closed) context.resume(); }, { once: true });
   track.onended = () => {
     if (closed) return;
-    closeMic();
-    if (playing) setPlaying(false);
-    say("The microphone was disconnected or turned off.", true);
+    stopVoice();
+    say("The microphone was disconnected or turned off. Follow voice is off; the script can still be moved by hand.", true);
   };
   if (fromLauncher) {   // the web version's speech service always uses the browser's own choice
     $("mic").replaceChildren(...found.map(d => new Option(d.label, d.label)));
@@ -956,18 +961,24 @@ async function startMic() {
   }
   return mic;
 }
-// The installed prompter listens as soon as there is a script, so the presenter can just read. It holds still until it hears the script.
+// With Follow voice on, the prompter listens as soon as it has a script, so the presenter can just read. It holds still until it hears the script.
 function readyMic() {
   if (!usingVoice()) return;
-  if (fromLauncher && words) setPlaying(true);
+  if (live) listen();
   else openMic().catch(e => say(e.message, true, 15000));
+}
+function stopVoice() {   // the script stays where it is, and can still be moved by hand
+  listening++;
+  closeMic();
+  document.body.classList.remove("following", "waiting");
+  if (settings.voice) { settings.voice = false; apply(); }
 }
 $("mic").onchange = e => {
   settings.mic = e.target.value;
   e.target.blur();
   closeMic();
   apply();
-  if (playing) listen(); else readyMic();
+  readyMic();
 };
 
 // The installed prompter's helper on this PC turns the sound into words. The web version uses the browser's online speech service.
@@ -1000,7 +1011,7 @@ function webEar() {
 }
 
 async function listen() {
-  const turn = ++listening, current = () => turn === listening && playing && usingVoice();
+  const turn = ++listening, current = () => turn === listening && live && usingVoice();
   const ask = async (name, body) => {
     const reply = await fetch(name, body ? { method: "POST", body } : { cache: "no-store" })
       .catch(() => { throw new Error("The prompter was closed in the background. Start it again from the document."); });
@@ -1034,7 +1045,7 @@ async function listen() {
       await new Promise(done => setTimeout(done, 120));
     }
   } catch (e) {
-    if (current()) { setPlaying(false); say("Follow voice stopped. " + e.message, true); }
+    if (current()) { stopVoice(); say("Follow voice stopped. " + e.message + " The script can still be moved by hand.", true); }
   }
   ear?.stop();
   if (turn === listening) {
@@ -1091,28 +1102,45 @@ function draw() {
 
 let previous = 0;
 function tick(now) {
-  if (!playing) return;
+  if (!live) return;
   const ms = Math.min(now - previous, 250);
-  if (!usingVoice()) pos += pxPerSecond() * ms / 1000;
-  else glide(now, ms);
   previous = now;
-  draw();
-  if (pos >= endPos()) setPlaying(false); else requestAnimationFrame(tick);
+  const before = pos;
+  if (!hand.down) {
+    if (hand.fling) {   // a flick keeps the text coasting, slowing down, as a finger would expect
+      pos += hand.fling * ms;
+      hand.fling *= Math.pow(0.995, ms);
+      if (Math.abs(hand.fling) < 0.02) { hand.fling = 0; syncVoice(); }
+    } else if (usingVoice()) glide(now, ms);
+    else if (playing) pos += pxPerSecond() * ms / 1000;
+  }
+  if (pos !== before) draw();
+  requestAnimationFrame(tick);
 }
 
-async function setPlaying(on) {
-  if (on && !words) return;
-  if (on === playing) return;
-  if (on && pos >= endPos()) pos = 0;
-  playing = on;
-  $("play").textContent = on ? "Pause (Space)" : "Start (Space)";
+// The prompter goes on when it has a script and stays on.
+async function goLive() {
+  if (live || !words) return;
+  live = true;
+  previous = performance.now();
+  requestAnimationFrame(tick);
+  if (usingVoice()) listen();
+  keepAwake();
   wake();
-  if (on) {
-    previous = performance.now();
-    requestAnimationFrame(tick);
-    if (usingVoice()) listen();
-    try { const lock = await navigator.wakeLock?.request("screen"); if (playing) wakeLock = lock; else lock?.release(); } catch {}
-  } else { wakeLock?.release(); wakeLock = null; }
+}
+async function keepAwake() {
+  if (!live || document.hidden || wakeLock) return;
+  try { wakeLock = await navigator.wakeLock?.request("screen"); wakeLock?.addEventListener("release", () => { wakeLock = null; }); } catch {}
+}
+document.addEventListener("visibilitychange", keepAwake);   // the browser lets go of the screen when the window is hidden
+
+// Auto scroll at the read rate. Off, the script stays where it is put by hand or by the voice.
+function setPlaying(on) {
+  if (on === playing) return;
+  playing = on;
+  $("play").setAttribute("aria-pressed", on);
+  $("play").textContent = on ? "Auto scroll on" : "Auto scroll";
+  wake();
 }
 
 function jump(direction, selector) {
@@ -1249,10 +1277,10 @@ const actions = {
   voice: () => {
     if (!canListen) return;
     settings.voice = !settings.voice;
-    if (settings.voice && !fromLauncher && !playing)
+    if (settings.voice && !fromLauncher)
       say("On the web, Follow voice may send microphone sound to your browser's speech service. The installed version keeps it on the PC.", false, 9000);
     apply();
-    if (!settings.voice) closeMic(); else if (playing) listen(); else readyMic();
+    if (!settings.voice) stopVoice(); else readyMic();
   },
   autoNext: () => { if (usingVoice()) { settings.autoNext = !settings.autoNext; apply(); } },
   slower: () => changeSpeed(-5), faster: () => changeSpeed(5),
@@ -1282,12 +1310,43 @@ addEventListener("keydown", e => {
 });
 // A focused button would otherwise also react when Space is released.
 addEventListener("keyup", e => { if (e.key === " " && !document.querySelector("dialog[open]")) e.preventDefault(); });
+// ---------- Moving the script by hand ----------
+// The mouse wheel, or dragging with the mouse, a finger or a pen. It works at any time, also while auto scroll or the voice moves it;
+// the voice then listens on from the new place.
+const hand = { down: false, id: null, y: 0, samples: [], fling: 0 };
 addEventListener("wheel", e => {
-  if (e.ctrlKey) return;
-  pos += e.deltaY * (e.deltaMode === 1 ? 30 : 1);
+  if (e.ctrlKey || e.target.closest?.("#bar, dialog")) return;
+  hand.fling = 0;
+  pos += e.deltaY * (e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? innerHeight : 1);
   draw();
   syncVoice();
 }, { passive: true });
+stage.addEventListener("pointerdown", e => {
+  if (!words || hand.down || (e.pointerType === "mouse" && e.button !== 0)) return;
+  try { stage.setPointerCapture(e.pointerId); } catch {}   // keeps the drag when the pointer leaves the window
+  Object.assign(hand, { down: true, id: e.pointerId, y: e.clientY, samples: [[e.timeStamp, e.clientY]], fling: 0 });
+  stage.classList.add("dragging");
+});
+stage.addEventListener("pointermove", e => {
+  if (!hand.down || e.pointerId !== hand.id) return;
+  pos -= e.clientY - hand.y;   // the text follows the hand: drag up to move on through the script
+  hand.y = e.clientY;
+  hand.samples.push([e.timeStamp, e.clientY]);
+  if (hand.samples.length > 6) hand.samples.shift();
+  draw();
+});
+function letGo(e) {
+  if (!hand.down || e.pointerId !== hand.id) return;
+  hand.down = false;
+  stage.classList.remove("dragging");
+  // A quick flick with a finger carries on; a slow drag stops where it is let go.
+  const [first, last] = [hand.samples[0], hand.samples.at(-1)], ms = last[0] - first[0];
+  const velocity = ms > 0 && e.timeStamp - last[0] < 80 ? -(last[1] - first[1]) / ms : 0;   // pixels a millisecond
+  hand.fling = e.pointerType !== "mouse" && Math.abs(velocity) > 0.4 ? velocity : 0;
+  if (!hand.fling) syncVoice();
+}
+stage.addEventListener("pointerup", letGo);
+stage.addEventListener("pointercancel", letGo);
 
 let resizePlace = null, placedAt = 0;
 new ResizeObserver(() => { sections = path = null; const since = pos - placedAt; if (resizePlace) { setPlace(resizePlace); pos += since; } draw(); }).observe(stage);
@@ -1297,9 +1356,10 @@ let quietTimer;
 function wake() {
   document.body.classList.remove("quiet");
   clearTimeout(quietTimer);
-  if (playing) quietTimer = setTimeout(() => document.body.classList.add("quiet"), 2000);
+  if (live) quietTimer = setTimeout(() => document.body.classList.add("quiet"), 2000);
 }
 addEventListener("mousemove", wake);
+addEventListener("pointerdown", wake);
 
 let messageTimer;
 function say(text, isError, ms) {

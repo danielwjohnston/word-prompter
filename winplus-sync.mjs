@@ -99,7 +99,9 @@ function winPlusBlocks(story) {
     for (const line of value.split(/\r\n|[\r\n\u0085\u2028\u2029]/)) { const t = line.trim(); if (t) blocks.push({ type, text: t }); }
   };
   const script = story.script || "";
-  if (story.talent && script.trim()) add(2, story.talent);
+  // The talent as a presenter cue, unless the script already starts with it, as Cuez scripts do ({***TRACEE***}).
+  const opens = script.trimStart().match(/^\{\**([^{}*]*?)\**\}/)?.[1].trim().toUpperCase();
+  if (story.talent && script.trim() && opens !== story.talent.trim().toUpperCase()) add(2, story.talent);
   let from = 0;
   for (const match of script.matchAll(CUE)) {
     const token = match[0], mark = token[0];
@@ -312,7 +314,7 @@ async function run() {
   }
 }
 
-export { showFrom, snapshot, publish, dayIn, wanted };
+export { showFrom, snapshot, publish, dayIn, wanted, call };
 if (import.meta.main) {
   if (args[0] === "sign-in") signIn().catch(e => { console.error("Sign-in failed: " + e.message); process.exit(1); });
   else run().catch(async e => { await log("Stopped: " + e.message); process.exit(1); });

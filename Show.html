@@ -1510,7 +1510,9 @@ function winPlusBlocks(story) {
     }
   };
   const script = story.script || "";
-  if (story.talent && script.trim()) add(2, story.talent);
+  // The talent as a presenter cue, unless the script already starts with it, as Cuez scripts do ({***TRACEE***}).
+  const opens = script.trimStart().match(/^\{\**([^{}*]*?)\**\}/)?.[1].trim().toUpperCase();
+  if (story.talent && script.trim() && opens !== story.talent.trim().toUpperCase()) add(2, story.talent);
 
   // Match over the entire script so a package can span paragraphs. Leave comparisons like 5 < 10 alone.
   let from = 0;
