@@ -20,6 +20,12 @@ In the show builder, choose **Save show...**.
 
 The Shared Directory export uses the show's on-air and off-air times. Set both times if WinPlus-IP expects a nonzero rundown length; a missing start time uses midnight and a missing end time uses the start time, and an earlier end time falls on the following day. The builder writes extensionless story files and then the tab-separated `.DAT` index. Editing a script raises that story's revision. Skipped stories and empty placeholders are omitted. Set the newsroom's encoding to UTF-8 and its bracket preferences to treat square brackets as instructions and angle brackets as sound on tape. Presenter names use instruction cues in this format. Because WinPlus-IP parses `[ ]`, `< >` and `{ }` in Shared Directory story files, avoid literal angle or curly brackets in spoken copy when syncing to a Shared Directory (or use `.awp`/`.xml`, where they stay plain text). Old `WP*.DAT` files and folders are never deleted automatically; clear old shows from the watched folder periodically.
 
+### Show layouts from Cuez
+
+New shows start from the station's Cuez episode templates. **Make a day's shows** gives each show in `SCHEDULE` its layout, and **New show** has a list to choose one. Each Cuez part is a block and each item a story, with its Shot as the format, its Anchor as the talent, its producer notes and its prompter text. Items that float in Cuez are skipped. The producer and switcher rows (SHOW PRODUCER, PCR PRODUCER, PRESHOW CONFIG) are left out, and pre-show items and floating parts go into a last block, skipped. Camera, clip and graphics cues stay in Cuez.
+
+When the Cuez templates change: open each one in Cuez, paste `tools/cuez_export.js` into the browser console, then run `cuezDownload()` to save `cuez-templates.json`. Then `node tools/cuez_templates.mjs cuez-templates.json` rewrites the templates in `Show.html`. Which template each show uses is `LAYOUTS` in that file. Only templates belong here, never a day's scripts.
+
 `tools/enps_to_show.py` turns archived ENPS rundowns (the XML files of an ENPS archive) into show files for Open a saved show, and `tools/enps_list.py` lists a month of them with their air times. Their output holds real scripts: keep it out of this repository.
 
 `Prompter.html` is the whole prompter. `Start-Prompter.ps1` is the launcher for offline PCs. `sw.js` lets the web version open without internet. After changing any of the files in the zip, run `build.ps1` to rebuild `WordPrompter.zip`.
