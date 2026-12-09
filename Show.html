@@ -97,7 +97,8 @@
   <input id="name" aria-label="Show name" maxlength="80" autocomplete="off">
   <button id="shows">Shows...</button>
   <span id="status"></span>
-  <button id="saveCopy" title="Saves the show as a file you can keep, or carry to another laptop">Save a copy</button>
+  <button id="saveCopy" title="Saves the show as a file you can keep, or carry to another laptop">Save show</button>
+  <button id="openFile" title="Opens a show file made with Save show. You can also drop the file on this page.">Open a saved show...</button>
   <button id="print">Print...</button>
   <button id="prompter" class="primary">Open prompter</button>
 </header>
@@ -128,8 +129,8 @@
 <dialog id="showsDialog" aria-labelledby="showsTitle">
   <h2 id="showsTitle">Shows on this laptop</h2>
   <div id="list"></div>
-  <p>Shows are kept in this browser only. Use Save a copy for a backup.</p>
-  <div class="buttons"><button id="newShow" class="primary">New show</button><button id="openFile">Open a saved copy</button><button id="closeShows" class="last">Close</button></div>
+  <p>Shows are kept in this browser only. Use Save show for a backup, and Open a saved show to bring one back.</p>
+  <div class="buttons"><button id="newShow" class="primary">New show</button><button id="closeShows" class="last">Close</button></div>
 </dialog>
 <dialog id="printDialog" aria-labelledby="printTitle">
   <h2 id="printTitle">Print</h2>
@@ -193,7 +194,7 @@ function save() {
   try {
     localStorage.setItem(KEY + show.id, JSON.stringify(show));
     localStorage.setItem("lastShow", show.id);
-  } catch { say("This change could NOT be saved in the browser. Use Save a copy now.", true, null, 60000); }
+  } catch { say("This change could NOT be saved in the browser. Use Save show now.", true, null, 60000); }
   totals();
 }
 function readShow(id) {
@@ -484,19 +485,29 @@ $("shows").onclick = () => { drawShows(); $("showsDialog").showModal(); };
 $("closeShows").onclick = () => $("showsDialog").close();
 $("newShow").onclick = () => { use(newShow()); save(); $("showsDialog").close(); $("name").select(); };
 $("openFile").onclick = () => $("picker").click();
-$("picker").onchange = async e => {
+$("picker").onchange = e => {
   const file = e.target.files[0];
   e.target.value = "";
+  if (file) openCopy(file);
+};
+const hasFile = e => e.dataTransfer?.types.includes("Files");
+addEventListener("dragover", e => { if (hasFile(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+addEventListener("drop", e => {
+  if (!hasFile(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer.files[0]) openCopy(e.dataTransfer.files[0]);
+});
+async function openCopy(file) {
   $("showsDialog").close();
-  if (!file) return;
   try {
     const next = cleanShow(JSON.parse(await file.text())), seen = new Set();
     next.id = newId();   // never replaces a show that is already here
     for (const s of next.blocks.flat()) { if (seen.has(s.id)) s.id = newId(); seen.add(s.id); }
     use(next);
+    say(`Opened "${show.name}". Your other shows are still under Shows.`);
     save();
   } catch (problem) { say(problem instanceof SyntaxError ? "This file is not a saved show." : problem.message, true); }
-};
+}
 $("saveCopy").onclick = () => {
   const link = make("a");
   link.href = URL.createObjectURL(new Blob([JSON.stringify(show, null, 1)], { type: "application/json" }));
