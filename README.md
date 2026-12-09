@@ -3,6 +3,7 @@
 A teleprompter that runs from Word documents. It works online in Edge or Chrome, and on a Windows PC with no internet.
 
 - Opens .docx files and updates when the document is saved
+- Reads the newsroom template with a page for each story (`STORY #:`, `SLUG:`, `FORMAT:`), and leaves out blanks and pages that were not used
 - Read rates for each presenter, or from lines such as `PROMPTER - RATE 14` in the script
 - A Show menu to hide story titles, cues, production lines or package endings, so only the words are left
 - Follows the presenter's voice, holds through ad libs and picks up again, with a sound meter to show that the microphone works

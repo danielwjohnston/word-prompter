@@ -126,7 +126,7 @@
     <h2 id="showTitle">Show in the script</h2>
     <label><input type="checkbox" value="titles"> Story titles</label>
     <label><input type="checkbox" value="names"> Names and cues in {curly} brackets</label>
-    <label><input type="checkbox" value="cues"> Cues in [square] brackets</label>
+    <label><input type="checkbox" value="cues"> Cues in [square] or &lt;angle&gt; brackets</label>
     <label><input type="checkbox" value="blocks"> Production lines (CAMERA, CLIP, L3)</label>
     <label><input type="checkbox" value="sot"> End of sound bites and packages</label>
     <label><input type="checkbox" value="empty"> Items with nothing to read (breaks, opens)</label>
@@ -217,10 +217,54 @@ async function readDocx(buffer) {
   const paragraphs = [];
   walk(parseXml(xml).documentElement, null, paragraphs, styles);
   for (const para of paragraphs) para.label = para.list && para.text.trim() ? nextLabel(para.list) : "";
-  const script = readCuez(paragraphs);
+  const script = readStoryPages(paragraphs) || readCuez(paragraphs);
   while (script.length && !script[0].text.trim()) script.shift();
   while (script.length && !script[script.length - 1].text.trim()) script.pop();
   return script;
+}
+
+// Text in brackets is a cue, not something to say.
+const CUE = /\[[^\]]*\]|\{[^}]*\}|<[^>]*>/g;
+
+// The newsroom's Word template has a page for each story: "A BLOCK", "STORY #: 1", "SLUG: ...", "FORMAT: ...", then cues and words.
+// Those lines become one title. Blanks that were not filled in, and pages that were not used, are left out.
+const STORY_LINE = /^STORY\s*#\s*:/i;
+const HEADER_LINE = /^(?:[A-Z]\s+BLOCK$|STORY\s*#\s*:|SLUG\s*:|FORMAT\s*:)/i;
+const UNFILLED = /^(?:\{\**\s*(?:TALENT NAME|OUTCUE HERE)\s*\**\}|<\s*>)$/i;
+const STOCK_CUES = ["TAKE VO", "WIPE VO", "TAKE SOT", "VO CONT", "TAKE PKG", "BACK ON CAM", "TAKE LIVE"];
+
+function readStoryPages(paragraphs) {
+  if (!paragraphs.some(p => STORY_LINE.test(p.text.trim()))) return null;
+  const stories = [{ slug: "", format: "", body: [] }];
+  let inHeader = false, seen = new Set();
+  for (const para of paragraphs) {
+    const line = para.text.trim();
+    if (!line) continue;   // blank lines only push the next story to a new page
+    if (!HEADER_LINE.test(line)) { inHeader = false; stories.at(-1).body.push(para); continue; }
+    const kind = line.match(/^(?:STORY|SLUG|FORMAT)(?=\s*[#:])|BLOCK$/i)[0].toUpperCase();
+    if (seen.has(kind) || (!inHeader && kind !== "FORMAT") || !stories.at(-1).title) {   // also after a page with nothing below its title
+      stories.push({ title: para, slug: "", format: "", body: [] });
+      seen = new Set();
+    }
+    seen.add(kind);
+    inHeader = true;
+    const field = line.match(/^(SLUG|FORMAT)\s*:\s*(.*)$/i);
+    if (field) stories.at(-1)[field[1].toLowerCase()] = field[2];
+  }
+  const out = [];
+  for (const { title, slug, format, body } of stories) {
+    let rest = body.filter(p => !UNFILLED.test(p.text.trim()));
+    const cues = rest.map(p => p.text.replace(/[{}*]/g, "").trim().toUpperCase());
+    // All of the template's cues and nothing else: nobody has worked on this page.
+    if (rest.length === STOCK_CUES.length && STOCK_CUES.every(c => cues.includes(c))) rest = [];
+    const quiet = !rest.some(p => p.text.replace(CUE, "").trim());
+    if (title && (slug || rest.length)) {
+      const text = [slug, format].filter(Boolean).join("  \u00b7  ") || "(no slug)";
+      out.push({ ...title, text, runs: [{ text }], list: null, label: "", heading: true, quiet, empty: quiet });
+    }
+    for (const para of rest) out.push(title ? { ...para, heading: false, empty: quiet } : para);
+  }
+  return out;
 }
 
 // Scripts copied from Cuez have lines such as "PROMPTER - RATE 14" above what each presenter reads.
@@ -267,7 +311,7 @@ function foldNotes(paragraphs) {
       title = para;
     }
     if (!para.note) {
-      if (title && !para.heading && para.text.replace(/\[[^\]]*\]|\{[^}]*\}/g, "").trim()) title.quiet = false;
+      if (title && !para.heading && para.text.replace(CUE, "").trim()) title.quiet = false;
       out.push(para);
       continue;
     }
@@ -405,18 +449,19 @@ function render(paragraphs) {
     if (para.heading) p.classList.add("heading");
     if (para.note) p.classList.add("note");
     for (const kind of ["quiet", "empty", "sot"]) if (para[kind]) p.classList.add(kind);
-    if (/[\[{]/.test(para.text) && !para.text.replace(/\[[^\]]*\]|\{[^}]*\}/g, "").trim()) p.classList.add("cues");
+    if (/[\[{<]/.test(para.text) && !para.text.replace(CUE, "").trim()) p.classList.add("cues");
     p.scriptText = para.text;
     if (para.label) {
       p.append(para.label);
       if (!para.heading) { p.classList.add("bullet"); p.style.marginLeft = para.list.level * 0.8 + "em"; }
     }
-    // Text in [square] or {curly} brackets is shown as a cue, even if Word split it into several runs.
+    // Text in [square], {curly} or <angle> brackets is shown as a cue, even if Word split it into several runs.
     let inCue = "";
     for (const run of para.runs) {
-      for (const piece of run.text.split(/(?=[\[{])|(?<=[\]}])/)) {
+      for (const piece of run.text.split(/(?=[\[{<])|(?<=[\]}>])/)) {
         if (!inCue && piece.startsWith("[") && para.text.includes("]")) inCue = "]";
         if (!inCue && piece.startsWith("{") && para.text.includes("}")) inCue = "}";
+        if (!inCue && piece.startsWith("<") && para.text.includes(">")) inCue = ">";
         const span = document.createElement("span");
         span.textContent = piece;
         if (run.b) span.style.fontWeight = "800";
@@ -435,7 +480,7 @@ function render(paragraphs) {
   script.replaceChildren(...nodes);
   // Read time counts only what is said aloud: not headings, notes or cues.
   const count = text => (text.match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
-  const said = paragraphs.map(p => p.heading || p.note ? 0 : count(p.text.replace(/\[[^\]]*\]|\{[^}]*\}/g, " ")));
+  const said = paragraphs.map(p => p.heading || p.note ? 0 : count(p.text.replace(CUE, " ")));
   const any = said.some(Boolean);
   words = 0;
   nodes.forEach((p, i) => {
@@ -485,21 +530,27 @@ function setPlace(place) {
   pos = topOf(p) + place.part * p.offsetHeight;
 }
 
-async function load(file, keepPlace) {
+let shown = "";   // the script on screen, to notice saves that change nothing
+async function load(file, keepPlace) {   // returns whether the script changed
   const paragraphs = await readDocx(await file.arrayBuffer());
   if (!paragraphs.length) throw new Error("This document has no text yet.");
+  const text = JSON.stringify(paragraphs);
+  if (keepPlace && text === shown) return false;
+  shown = text;
   const place = keepPlace ? getPlace() : null;
   render(paragraphs);
   if (!keepPlace) { useScript = scriptRates; trim = 0; }
   setPlace(place);
   showReaders();
+  const before = follow;
   findSpokenWords();
-  syncVoice();
+  if (!keepPlace || !heardAt || !carryOn(before)) syncVoice();
   $("welcome").hidden = true;
   $("marker").hidden = false;
   $("name").textContent = $("name").title = file.name;
   document.title = file.name + " - Word Prompter";
   draw();
+  return true;
 }
 
 // ---------- Opening files and watching for saves ----------
@@ -534,9 +585,9 @@ async function checkForSave() {
   try {
     const file = await current.getFile();
     if (stampOf(file) !== lastStamp) {
-      await load(file, true);
+      const changed = await load(file, true);
       lastStamp = stampOf(file);
-      if (!playing) say("Updated from Word");
+      if (changed && !playing) say("Updated from Word");
     }
     failures = 0;
   } catch (e) {
@@ -773,6 +824,25 @@ function syncVoice() {   // after the operator moves the script, listen from the
   speed = pace = heardAt = 0;   // stay here until words from the script are heard
   farToGo = false;
   paced = { at: follow.at, time: performance.now() };
+}
+// Others may edit the script while it is being read. Find the last words said in the new version and keep going without a stop.
+function carryOn(before) {
+  const old = before.words, now = follow.words, { at } = before;
+  if (at < 0) return false;
+  const same = i => {   // how many words up to and including this one are the same as those just said
+    let n = 0;
+    while (n < 8 && n <= at && n <= i && now[i - n] === old[at - n]) n++;
+    return n;
+  };
+  let best = -1, most = Math.min(3, at + 1) - 1;
+  for (let i = 0; i < now.length; i++) {
+    const n = same(i);
+    if (n > most || (n === most && best >= 0 && Math.abs(i - at) < Math.abs(best - at))) { best = i; most = n; }
+  }
+  if (best < 0) return false;
+  Object.assign(follow, { at: best, tail: before.tail, utterance: before.utterance, skip: before.skip });
+  paced.at += best - at;
+  return true;
 }
 const usingVoice = () => canListen && settings.voice;
 
