@@ -26,6 +26,12 @@ New shows start from the station's Cuez episode templates. **Make a day's shows*
 
 When the Cuez templates change: open each one in Cuez, paste `tools/cuez_export.js` into the browser console, then run `cuezDownload()` to save `cuez-templates.json`. Then `node tools/cuez_templates.mjs cuez-templates.json` rewrites the templates in `Show.html`. Which template each show uses is `LAYOUTS` in that file. Only templates belong here, never a day's scripts.
 
+### Keep every rundown in WinPlus-IP without a browser
+
+`winplus-sync.mjs` does the Shared Directory updates for a whole station, unattended, on the prompter PC (it needs Node). Double-click `Start WinPlus Sync.cmd`. The first time, it asks for the email and password of an account at the station; it keeps only Supabase's sign-in, in `%LOCALAPPDATA%\WordPrompter`, never the password. A separate account for it is best, because it shows as present on every show it follows.
+
+It follows the station's shows for today and tomorrow, by the date at the end of their names ("5pm - Thu Dec 10", as Make a day's shows names them), and leaves out archived shows. Every two seconds it writes their changes into `C:\WordPrompter\Rundowns` (or `--folder`), in the same files and revisions as the show builder's Shared Directory option, so the two agree. Don't also publish the same show to the same folder from a browser. Rundowns Word Prompter made are moved to `Old` two days after their air date; nothing is deleted. Only one copy runs at a time. It writes a log to `%LOCALAPPDATA%\WordPrompter\winplus-sync.log`, and keeps retrying if the internet or the sign-in drops. Other options: `--station KWES`, `--days 2`.
+
 `tools/enps_to_show.py` turns archived ENPS rundowns (the XML files of an ENPS archive) into show files for Open a saved show, and `tools/enps_list.py` lists a month of them with their air times. Their output holds real scripts: keep it out of this repository.
 
 `Prompter.html` is the whole prompter. `Start-Prompter.ps1` is the launcher for offline PCs. `sw.js` lets the web version open without internet. After changing any of the files in the zip, run `build.ps1` to rebuild `WordPrompter.zip`.
