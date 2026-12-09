@@ -164,3 +164,89 @@ grant execute on function public.list_shows(), public.create_show(text, jsonb), 
   public.sync_show(text, bigint, text, jsonb) to authenticated;
 revoke all on function public.archive_shows(text[], boolean), public.build_shows(jsonb) from public, anon;
 grant execute on function public.archive_shows(text[], boolean), public.build_shows(jsonb) to authenticated;
+
+-- ---------- Accounts, for the admins ----------
+-- Admins add people, give them a new password and turn accounts off or on, from the sign-in box of the page.
+-- Make the first admin by hand in the SQL editor:  insert into public.admins select id from auth.users where email = '...';
+-- The accounts are Supabase's own (auth.users), written here the way Supabase writes them for an email and password.
+create table public.admins (user_id uuid primary key references auth.users on delete cascade);
+alter table public.admins enable row level security;
+revoke all on public.admins from public, anon, authenticated;
+
+create function private.need_admin() returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  if not exists (select 1 from public.admins where user_id = auth.uid()) then
+    raise exception 'Only an admin can do that.' using errcode = '42501';
+  end if;
+end $$;
+
+create function private.good_password(p_password text) returns void
+language plpgsql immutable set search_path = '' as $$
+begin
+  if length(coalesce(p_password, '')) < 8 then raise exception 'A password needs at least 8 characters.' using errcode = '22023'; end if;
+  if length(p_password) > 72 then raise exception 'That password is too long.' using errcode = '22023'; end if;
+end $$;
+
+create function public.am_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.admins where user_id = auth.uid());
+$$;
+
+create function public.admin_users() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_admin();
+  return coalesce((select jsonb_agg(jsonb_build_object('id', u.id, 'email', u.email, 'me', u.id = auth.uid(),
+      'admin', exists (select 1 from public.admins a where a.user_id = u.id),
+      'off', coalesce(u.banned_until > now(), false), 'last', u.last_sign_in_at) order by u.email) from auth.users u), '[]');
+end $$;
+
+create function public.admin_add_user(p_email text, p_password text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare v_id uuid := gen_random_uuid(); v_email text := lower(trim(p_email));
+begin
+  perform private.need_admin();
+  perform private.good_password(p_password);
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'That is not an email address.' using errcode = '22023'; end if;
+  if exists (select 1 from auth.users where lower(email) = v_email) then
+    raise exception 'There is already an account for %.', v_email using errcode = '23505';
+  end if;
+  insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data,
+      raw_user_meta_data, created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change)
+    values ('00000000-0000-0000-0000-000000000000', v_id, 'authenticated', 'authenticated', v_email,
+      extensions.crypt(p_password, extensions.gen_salt('bf')), now(), '{"provider": "email", "providers": ["email"]}',
+      '{}', now(), now(), '', '', '', '');
+  insert into auth.identities (user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+    values (v_id, v_id::text, 'email', jsonb_build_object('sub', v_id::text, 'email', v_email, 'email_verified', true), now(), now(), now());
+  return v_id;
+end $$;
+
+-- A new password also signs the person out everywhere.
+create function public.admin_set_password(p_user uuid, p_password text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_admin();
+  perform private.good_password(p_password);
+  update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf')), updated_at = now() where id = p_user;
+  if not found then raise exception 'That account is gone.' using errcode = '22023'; end if;
+  delete from auth.sessions where user_id = p_user;
+end $$;
+
+-- Off is reversible: the account and the shows it made stay. It is refused at once (see need_account).
+create function public.admin_turn_off(p_user uuid, p_off boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_admin();
+  if p_user = auth.uid() then raise exception 'You can not turn off your own account.' using errcode = '22023'; end if;
+  update auth.users set banned_until = case when p_off then now() + interval '100 years' end, updated_at = now() where id = p_user;
+  if not found then raise exception 'That account is gone.' using errcode = '22023'; end if;
+  if p_off then delete from auth.sessions where user_id = p_user; end if;
+end $$;
+
+revoke all on function private.need_admin(), private.good_password(text) from public, anon, authenticated;
+revoke all on function public.am_admin(), public.admin_users(), public.admin_add_user(text, text),
+  public.admin_set_password(uuid, text), public.admin_turn_off(uuid, boolean) from public, anon;
+grant execute on function public.am_admin(), public.admin_users(), public.admin_add_user(text, text),
+  public.admin_set_password(uuid, text), public.admin_turn_off(uuid, boolean) to authenticated;

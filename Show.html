@@ -98,6 +98,11 @@
   .person input { flex: 1; min-width: 0; }
   select { font: inherit; color: inherit; background: #121418; border: 1px solid var(--line); border-radius: 6px; padding: 7px; }
   #shareError { color: #ff9a92; }
+  #shareDialog details { margin-top: 16px; }
+  #shareDialog form button { margin-top: 2px; }
+  #userList .person span { font-size: 13px; }
+  #userList .off { color: #ff9a92; }
+  #adminNote { color: var(--green); user-select: all; }
   #message { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; background: #353b46; border-radius: 8px; padding: 10px 16px; z-index: 5; }
   #message.error { background: #9b2720; }
   #paper { display: none; }
@@ -192,6 +197,7 @@
     <label>Email <input id="email" type="email" autocomplete="username" required></label>
     <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
     <div class="buttons"><button class="primary">Sign in</button></div>
+    <p>Forgot your password? Ask an admin to give you a new one.</p>
   </form>
   <div id="signedIn">
     <p id="account"></p>
@@ -203,6 +209,24 @@
       <div id="peopleList"></div>
       <button id="deleteShared" class="plain">Delete this show for everyone</button>
     </div>
+    <details id="passwordBox">
+      <summary>Change my password</summary>
+      <form id="passwordForm">
+        <label>New password, at least 8 characters <input id="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+        <button class="primary">Save my new password</button>
+      </form>
+    </details>
+    <details id="adminBox" hidden>
+      <summary>Accounts (you are an admin)</summary>
+      <div id="userList"></div>
+      <h3>Add a person</h3>
+      <form id="addUser">
+        <label>Email <input id="newEmail" type="email" autocomplete="off" required></label>
+        <label>Password, which you give them <span class="person"><input id="newUserPassword" autocomplete="off" minlength="8" maxlength="72" required><button type="button" id="makePassword">Make one</button></span></label>
+        <button class="primary">Add account</button>
+      </form>
+      <p id="adminNote" role="status"></p>
+    </details>
     <div class="buttons"><button id="signOut" title="Signs out and removes the shared shows from this laptop. They stay online.">Sign out and clear this laptop</button></div>
   </div>
   <p id="shareError" role="alert"></p>
@@ -794,8 +818,8 @@ function tidy(x) {   // the database returns the parts of an object in another o
 const same = (a, b) => JSON.stringify(tidy(a)) === JSON.stringify(tidy(b));
 const nameOf = email => email.split("@")[0];
 
-async function ask(path, body, token) {
-  const reply = await fetch(SERVER + path, { method: "POST", signal: AbortSignal.timeout(12000), body: JSON.stringify(body || {}),
+async function ask(path, body, token, method = "POST") {
+  const reply = await fetch(SERVER + path, { method, signal: AbortSignal.timeout(12000), body: JSON.stringify(body || {}),
     headers: { apikey: SERVER_KEY, "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) } });
   const data = await reply.json().catch(() => null);
   if (!reply.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || "The server did not answer properly."), { status: reply.status, code: data?.code || data?.error_code });
@@ -1006,13 +1030,14 @@ async function caughtUp() {   // waits for one full exchange that starts now
   while (syncing) await new Promise(done => setTimeout(done, 100));
   await syncNow();
 }
-$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
+$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); drawAdmin(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
 $("closeShare").onclick = () => $("shareDialog").close();
 $("signIn").onsubmit = e => {
   e.preventDefault();
   attempt(async () => {
     keepSession(await ask("/auth/v1/token?grant_type=password", { email: $("email").value.trim(), password: $("password").value }));
     $("password").value = "";
+    drawAdmin();
     if (cloud) await caughtUp(); else drawShared($("joinList"));
   });
 };
@@ -1059,8 +1084,79 @@ $("signOut").onclick = () => attempt(async () => {
   const token = session()?.token;
   if (token) ask("/auth/v1/logout?scope=local", {}, token).catch(() => {});
   localStorage.removeItem("session");
+  adminOf = null;
   leave(shared.map(s => s.id));
 });
+
+// ---- Passwords and accounts. There is no email in this: an admin makes each account and gives out its password.
+$("passwordForm").onsubmit = e => {
+  e.preventDefault();
+  attempt(async () => {
+    await ask("/auth/v1/user", { password: $("newPassword").value }, await freshToken(), "PUT");
+    $("newPassword").value = "";
+    $("passwordBox").open = false;
+    say("Your password is changed. Use it the next time you sign in.");
+  });
+};
+let adminOf = null;   // { email, yes }: whether this account is an admin's, asked once per sign-in
+const LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";   // none that look alike
+const makePassword = () => [...crypto.getRandomValues(new Uint32Array(12))].map((n, i) => (i && !(i % 4) ? "-" : "") + LETTERS[n % LETTERS.length]).join("");
+async function drawAdmin() {
+  const me = session();
+  if (!me) return;
+  if (adminOf?.email !== me.email) {
+    try { adminOf = { email: me.email, yes: await call("am_admin") === true }; } catch { return; }
+  }
+  $("adminBox").hidden = !adminOf.yes;
+  if (adminOf.yes && $("adminBox").open) await drawUsers();
+}
+async function drawUsers() {
+  let users;
+  try { users = await call("admin_users"); }
+  catch (problem) { $("userList").replaceChildren(make("p", "", problem.status ? problem.message : "The accounts can't be reached right now.")); return; }
+  $("userList").replaceChildren(...users.map(u => {
+    const row = make("div", "person"), when = u.last ? "last in " + new Date(u.last).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "never signed in";
+    row.append(make("span", u.off ? "off" : "", [u.email + (u.me ? " (you)" : ""), u.admin && "admin", u.off && "OFF", when].filter(Boolean).join(" · ")));
+    row.title = u.email;
+    if (u.me) return row;   // your own password is changed above, and you can't turn yourself off
+    const reset = make("button", "plain", "New password"), off = make("button", "plain", u.off ? "Turn on" : "Turn off");
+    reset.onclick = () => adminDo(async () => {
+      if (!confirm(`Give ${u.email} a new password? They will be signed out everywhere.`)) return "";
+      const password = makePassword();
+      await call("admin_set_password", { p_user: u.id, p_password: password });
+      return `New password for ${u.email}: ${password}  Give it to them in person or by direct message.`;
+    });
+    off.onclick = () => adminDo(async () => {
+      if (!u.off && !confirm(`Turn off ${u.email}? They can't sign in or edit until you turn the account on again. Their shows stay.`)) return "";
+      await call("admin_turn_off", { p_user: u.id, p_off: !u.off });
+      return `${u.email} is turned ${u.off ? "on" : "off"}.`;
+    });
+    row.append(reset, off);
+    return row;
+  }));
+}
+async function adminDo(work) {
+  $("adminNote").textContent = "Working...";
+  try { $("adminNote").textContent = await work(); }
+  catch (problem) { $("adminNote").textContent = problem.status ? problem.message : "The internet can't be reached. Try again."; }
+  await drawUsers();
+}
+$("adminBox").ontoggle = () => {
+  if (!$("adminBox").open) return;
+  if (!$("newUserPassword").value) $("newUserPassword").value = makePassword();
+  drawUsers();
+};
+$("makePassword").onclick = () => { $("newUserPassword").value = makePassword(); };
+$("addUser").onsubmit = e => {
+  e.preventDefault();
+  const email = $("newEmail").value.trim().toLowerCase(), password = $("newUserPassword").value;
+  adminDo(async () => {
+    await call("admin_add_user", { p_email: email, p_password: password });
+    $("newEmail").value = "";
+    $("newUserPassword").value = makePassword();
+    return `Added ${email}. Their password: ${password}  Give it to them in person or by direct message.`;
+  });
+};
 async function drawShared(box) {
   if (!session()) { box.replaceChildren(make("p", "", "To open the shared shows, close this, click the button at the top right and sign in.")); return; }
   const wasOpen = !!box.querySelector("details")?.open;
@@ -1134,9 +1230,10 @@ const SCHEDULE = [
 ];
 const CUT_IN = [[["OPEN", "OPEN"], [], ["WX", "WX"], ["GOODBYE", "RDR"]]];
 const dayName = date => date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }).replace(",", "");
-function dayIn(name) {   // the day at the end of "6pm - Fri Dec 11", in the year that is nearest to now. 0 if there is none
-  const found = name.match(/ - \w{3} (\w{3} \d{1,2})$/), year = new Date().getFullYear();
+function dayIn(name) {   // the day at the end of "6pm - Fri Dec 11", in the year that is nearest to now, or "... May 15 2026". 0 if there is none
+  const found = name.match(/ - \w{3} (\w{3} \d{1,2})(?: (\d{4}))?$/), year = new Date().getFullYear();
   if (!found) return 0;
+  if (found[2]) return Date.parse(`${found[1]} ${found[2]}`) || 0;
   return [year - 1, year, year + 1].map(y => Date.parse(`${found[1]} ${y}`) || 0).sort((a, b) => Math.abs(a - Date.now()) - Math.abs(b - Date.now()))[0];
 }
 const chosenDay = () => $("day").value ? new Date($("day").value + "T12:00") : null;
