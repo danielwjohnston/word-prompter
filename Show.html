@@ -193,10 +193,11 @@
 <dialog id="shareDialog" aria-labelledby="shareTitle">
   <h2 id="shareTitle">Work on a show together</h2>
   <form id="signIn">
-    <p>Sign in with the account that was made for you. Then you can open and edit every shared show.</p>
+    <p id="joinNote" hidden>Someone sent you a show. Sign in, or make an account, and it opens.</p>
+    <p>Sign in to share shows and open the ones shared with you. New here? Type your email and a password of at least 8 characters, then click Make an account.</p>
     <label>Email <input id="email" type="email" autocomplete="username" required></label>
-    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-    <div class="buttons"><button class="primary">Sign in</button></div>
+    <label>Password <input id="password" type="password" autocomplete="current-password" maxlength="72" required></label>
+    <div class="buttons"><button class="primary">Sign in</button><button type="button" id="signUp">Make an account</button></div>
     <p>Forgot your password? Ask an admin to give you a new one.</p>
   </form>
   <div id="signedIn">
@@ -204,7 +205,8 @@
     <div id="joinList"></div>
     <div id="notShared"><h3>Or share the one you have open</h3><p id="ownShow"></p><button id="shareThis">Share this show</button></div>
     <div id="isShared">
-      <p>Everyone with an account can open and edit this show. They will find it under Shows.</p>
+      <p id="whoCan"></p>
+      <div class="person"><input id="linkBox" readonly aria-label="Link to this show"><button id="copyLink">Copy link</button></div>
       <h3>Here now</h3>
       <div id="peopleList"></div>
       <button id="deleteShared" class="plain">Delete this show for everyone</button>
@@ -1012,7 +1014,9 @@ function drawShare() {
   $("signIn").hidden = !!me;
   $("signedIn").hidden = !me;
   if (!me) return;
-  $("account").textContent = "Signed in as " + me.email;
+  const stations = account?.email === me.email ? account.stations : null;
+  $("account").textContent = `Signed in as ${me.email}. ` + (!stations ? "" : stations.length ? `You are at ${stations.join(" and ")}.`
+    : "You are not at a station yet, so you see the shows you make and the ones sent to you by link. An admin can add you to your station.");
   $("notShared").hidden = !!cloud;
   $("joinList").hidden = !!cloud;
   $("ownShow").textContent = `"${show.name}" is only on this laptop.`;
@@ -1030,17 +1034,72 @@ async function caughtUp() {   // waits for one full exchange that starts now
   while (syncing) await new Promise(done => setTimeout(done, 100));
   await syncNow();
 }
-$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); drawAdmin(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
+async function drawLink() {   // who can open this show, and its link
+  $("whoCan").textContent = "";
+  $("linkBox").value = "";
+  if (!cloud || !session()) return;
+  const id = show.id;
+  try {
+    const { link, station } = await call("show_link", { p_show: id });
+    if (show.id !== id) return;
+    $("whoCan").textContent = (station ? `Everyone at ${station} can open and edit this show under Shows. ` : "Only the people you send this link to can open and edit this show. ")
+      + "Anyone you send the link to can open it too, once they sign in. Send it only to people who should have this show.";
+    $("linkBox").value = `${location.origin}${location.pathname}#join=${id}.${link}`;
+  } catch { $("whoCan").textContent = "The link can't be reached right now."; }
+}
+$("copyLink").onclick = async () => {
+  if (!$("linkBox").value) return;
+  try { await navigator.clipboard.writeText($("linkBox").value); say("The link is copied."); } catch { $("linkBox").select(); }
+};
+$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); drawAdmin(); drawLink(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
 $("closeShare").onclick = () => $("shareDialog").close();
+async function signedIn(data) {
+  keepSession(data);
+  $("password").value = "";
+  $("joinNote").hidden = true;
+  await drawAdmin();
+  if (joining) await join();
+  else if (cloud) { await caughtUp(); drawLink(); }
+  else drawShared($("joinList"));
+}
 $("signIn").onsubmit = e => {
   e.preventDefault();
+  attempt(async () => signedIn(await ask("/auth/v1/token?grant_type=password", { email: $("email").value.trim(), password: $("password").value })));
+};
+$("signUp").onclick = () => {
+  const email = $("email").value.trim().toLowerCase(), password = $("password").value;
+  if (!$("email").checkValidity() || !email) { $("shareError").textContent = "Type your email first."; return; }
+  if (password.length < 8) { $("shareError").textContent = "Choose a password of at least 8 characters."; return; }
   attempt(async () => {
-    keepSession(await ask("/auth/v1/token?grant_type=password", { email: $("email").value.trim(), password: $("password").value }));
-    $("password").value = "";
-    drawAdmin();
-    if (cloud) await caughtUp(); else drawShared($("joinList"));
+    let data;
+    try { data = await ask("/auth/v1/signup", { email, password }); }
+    catch (problem) { if (problem.code === "user_already_exists") problem.message = "There is already an account for this email. Sign in instead."; throw problem; }
+    if (!data?.access_token) throw Object.assign(new Error("The account was made, but it can't be used yet. Ask an admin."), { status: 400 });
+    await signedIn(data);
+    say("Your account is made. You are signed in.");
   });
 };
+
+// ---- A link to a show: Show.html#join=<show id>.<code>
+let joining = null;
+async function join() {
+  const { id, code } = joining;
+  const { name } = await call("join_show", { p_show: id, p_link: code });
+  joining = null;
+  openShared({ id, name });
+}
+function readJoinLink() {
+  const found = location.hash.match(/^#join=([a-z0-9]{8,40})\.([0-9a-f]{24})$/);
+  if (!found) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  joining = { id: found[1], code: found[2] };
+  if (session()) { join().catch(problem => { joining = null; say(problem.status ? problem.message : "The show can't be reached. Check the internet and open the link again.", true); }); return; }
+  $("shareError").textContent = "";
+  drawShare();
+  $("joinNote").hidden = false;
+  $("shareDialog").showModal();
+}
+addEventListener("hashchange", readJoinLink);
 async function shareShow() {
   const { id } = show, info = infoOf(show);
   for (const s of allStories()) if (!/^[a-z0-9]{8,40}$/.test(s.id)) { if (selected === s.id) selected = ""; s.id = newId(); }   // from a file changed by hand
@@ -1048,7 +1107,7 @@ async function shareShow() {
   selected ||= allStories()[0]?.id || "";
   save();
   drawAll();
-  try { await call("create_show", { p_show: id, p_info: info }); }
+  try { await call("create_show", { p_show: id, p_info: info, p_station: await myStation() }); }
   catch (problem) { if (problem.code !== "23505") throw problem; }   // made already, but the answer got lost
   if (show.id !== id) return;
   localStorage.setItem(CLOUD + id, JSON.stringify({ role: "owner", seq: 1, info, infoSeq: 1, base: {}, sent: [] }));
@@ -1084,11 +1143,11 @@ $("signOut").onclick = () => attempt(async () => {
   const token = session()?.token;
   if (token) ask("/auth/v1/logout?scope=local", {}, token).catch(() => {});
   localStorage.removeItem("session");
-  adminOf = null;
+  account = null;
   leave(shared.map(s => s.id));
 });
 
-// ---- Passwords and accounts. There is no email in this: an admin makes each account and gives out its password.
+// ---- Passwords and accounts. There is no email in this: people make their own account, and a forgotten password goes through an admin.
 $("passwordForm").onsubmit = e => {
   e.preventDefault();
   attempt(async () => {
@@ -1098,17 +1157,24 @@ $("passwordForm").onsubmit = e => {
     say("Your password is changed. Use it the next time you sign in.");
   });
 };
-let adminOf = null;   // { email, yes }: whether this account is an admin's, asked once per sign-in
+let account = null;   // { email, admin, stations }, asked once per sign-in
+async function loadAccount() {
+  const me = session();
+  if (!me) return null;
+  if (account?.email !== me.email) account = { email: me.email, ...await call("my_account") };
+  return account;
+}
+// New shows go to your station: KWES if you are there, else your first. Without one, a show is yours and whoever you send it to.
+const myStation = async () => { const s = (await loadAccount().catch(() => null))?.stations || []; return s.includes("KWES") ? "KWES" : s[0] || null; };
 const LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";   // none that look alike
 const makePassword = () => [...crypto.getRandomValues(new Uint32Array(12))].map((n, i) => (i && !(i % 4) ? "-" : "") + LETTERS[n % LETTERS.length]).join("");
 async function drawAdmin() {
   const me = session();
   if (!me) return;
-  if (adminOf?.email !== me.email) {
-    try { adminOf = { email: me.email, yes: await call("am_admin") === true }; } catch { return; }
-  }
-  $("adminBox").hidden = !adminOf.yes;
-  if (adminOf.yes && $("adminBox").open) await drawUsers();
+  try { await loadAccount(); } catch { return; }
+  drawShare();
+  $("adminBox").hidden = !account.admin;
+  if (account.admin && $("adminBox").open) await drawUsers();
 }
 async function drawUsers() {
   let users;
@@ -1116,8 +1182,19 @@ async function drawUsers() {
   catch (problem) { $("userList").replaceChildren(make("p", "", problem.status ? problem.message : "The accounts can't be reached right now.")); return; }
   $("userList").replaceChildren(...users.map(u => {
     const row = make("div", "person"), when = u.last ? "last in " + new Date(u.last).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "never signed in";
-    row.append(make("span", u.off ? "off" : "", [u.email + (u.me ? " (you)" : ""), u.admin && "admin", u.off && "OFF", when].filter(Boolean).join(" · ")));
+    row.append(make("span", u.off ? "off" : "", [u.email + (u.me ? " (you)" : ""), u.stations.join(" ") || "no station", u.admin && "admin", u.off && "OFF", when].filter(Boolean).join(" · ")));
     row.title = u.email;
+    const stations = make("button", "plain", "Stations");
+    stations.onclick = () => adminDo(async () => {
+      const typed = prompt(`Call letters for ${u.email}, with spaces between them. Leave it empty for no station.
+Only add people you know: they see every show of those stations.`, u.stations.join(" "));
+      if (typed === null) return "";
+      const list = [...new Set(typed.toUpperCase().split(/[\s,]+/).filter(Boolean))];
+      await call("admin_set_stations", { p_user: u.id, p_stations: list });
+      if (u.me) account = null;
+      return `${u.email} is at ${list.join(" and ") || "no station"}.`;
+    });
+    row.append(stations);
     if (u.me) return row;   // your own password is changed above, and you can't turn yourself off
     const reset = make("button", "plain", "New password"), off = make("button", "plain", u.off ? "Turn on" : "Turn off");
     reset.onclick = () => adminDo(async () => {
@@ -1157,6 +1234,15 @@ $("addUser").onsubmit = e => {
     return `Added ${email}. Their password: ${password}  Give it to them in person or by direct message.`;
   });
 };
+function openShared(s) {
+  $("showsDialog").close();
+  $("shareDialog").close();
+  if (s.id === show.id && cloud) return;
+  if (!readJson(CLOUD + s.id)) localStorage.setItem(CLOUD + s.id, JSON.stringify({ role: "viewer", seq: 0, info: null, infoSeq: 0, base: {}, sent: [] }));   // view only until the show is here
+  use(readShow(s.id) || { kind: "show", id: s.id, name: String(s.name), saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: [[]] });
+  localStorage.setItem("lastShow", s.id);
+  save();
+}
 async function drawShared(box) {
   if (!session()) { box.replaceChildren(make("p", "", "To open the shared shows, close this, click the button at the top right and sign in.")); return; }
   const wasOpen = !!box.querySelector("details")?.open;
@@ -1164,14 +1250,6 @@ async function drawShared(box) {
   let list;
   try { list = await call("list_shows"); } catch { box.lastChild.textContent = "The shared shows can't be reached right now. The ones you opened before are below."; return; }
   if (!list.length) { box.lastChild.textContent = "None yet."; return; }
-  const open = s => {
-    $("showsDialog").close();
-    $("shareDialog").close();
-    if (s.id === show.id && cloud) return;
-    if (!readJson(CLOUD + s.id)) localStorage.setItem(CLOUD + s.id, JSON.stringify({ role: "viewer", seq: 0, info: null, infoSeq: 0, base: {}, sent: [] }));   // view only until the show is here
-    use(readShow(s.id) || { kind: "show", id: s.id, name: String(s.name), saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: [[]] });
-    save();
-  };
   const button = (className, text, label, work) => {
     const b = make("button", className, text);
     b.setAttribute("aria-label", label);
@@ -1186,7 +1264,7 @@ async function drawShared(box) {
   const archive = (shows, archived) => call("archive_shows", { p_shows: shows.map(s => s.id), p_archived: archived });
   const row = s => {
     const line = make("div"), pick = make("button", "pick", s.name);
-    pick.onclick = () => open(s);
+    pick.onclick = () => openShared(s);
     line.append(pick);
     if (!s.archived) line.append(button("plain", "Archive", "Archive " + s.name, () => archive([s], true)));
     else {
@@ -1253,7 +1331,7 @@ $("makeDay").onclick = async () => {
   let made;
   try {
     if (session()) {
-      made = await call("build_shows", { p_shows: shows.map(s => ({ id: s.id, info: infoOf(s),
+      made = await call("build_shows", { p_station: await myStation(), p_shows: shows.map(s => ({ id: s.id, info: infoOf(s),
         stories: [...pieces(s)].map(([id, { block, pos, gone, ...data }]) => ({ id, base: 0, block, pos, gone, data })) })) });
       drawShared($("sharedList"));
     } else {
@@ -1313,6 +1391,7 @@ function say(text, isError, undo, ms) {
 const last = readShow(localStorage.getItem("lastShow")) || savedShows()[0];
 use(last || newShow());
 if (!last) save();
+readJoinLink();
 if (location.protocol === "https:") navigator.serviceWorker?.register("sw.js").catch(() => {});
 </script>
 </body>

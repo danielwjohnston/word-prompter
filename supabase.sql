@@ -37,8 +37,8 @@ alter table public.members enable row level security;
 alter table public.stories enable row level security;
 revoke all on public.shows, public.members, public.stories from public, anon, authenticated;
 
--- Having an account is the only gate: everyone signed in can open and edit every show. Only whoever shared a show can delete it.
--- Accounts are made by hand in Supabase (sign-up is off). A deleted or banned account is refused at once, even if its sign-in has not run out.
+-- Who can open a show is decided at the end of this file (Stations and links). Only whoever shared a show can delete it.
+-- A deleted or banned account is refused at once, even if its sign-in has not run out.
 create function private.need_account() returns void
 language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -166,7 +166,7 @@ revoke all on function public.archive_shows(text[], boolean), public.build_shows
 grant execute on function public.archive_shows(text[], boolean), public.build_shows(jsonb) to authenticated;
 
 -- ---------- Accounts, for the admins ----------
--- Admins add people, give them a new password and turn accounts off or on, from the sign-in box of the page.
+-- Admins add people, give them stations or a new password, and turn accounts off or on, from the sign-in box of the page.
 -- Make the first admin by hand in the SQL editor:  insert into public.admins select id from auth.users where email = '...';
 -- The accounts are Supabase's own (auth.users), written here the way Supabase writes them for an email and password.
 create table public.admins (user_id uuid primary key references auth.users on delete cascade);
@@ -250,3 +250,153 @@ revoke all on function public.am_admin(), public.admin_users(), public.admin_add
   public.admin_set_password(uuid, text), public.admin_turn_off(uuid, boolean) from public, anon;
 grant execute on function public.am_admin(), public.admin_users(), public.admin_add_user(text, text),
   public.admin_set_password(uuid, text), public.admin_turn_off(uuid, boolean) to authenticated;
+
+-- ---------- Stations and links ----------
+-- A show belongs to a station's people (by its call letters), or, without one, to its owner. Either way, the people it was
+-- sent to by link can open it too. Anyone can make an account (sign-up is on, without email); an admin gives the stations.
+alter table public.shows add column station text check (station ~ '^[A-Z0-9]{2,8}$');
+alter table public.shows add column link text not null default encode(extensions.gen_random_bytes(12), 'hex');
+update public.shows set station = 'KWES';
+create index shows_station on public.shows (station);
+alter table public.members add column invited boolean not null default false;   -- came in by the link
+
+create table public.station_people (
+  user_id uuid not null references auth.users on delete cascade,
+  station text not null check (station ~ '^[A-Z0-9]{2,8}$'),
+  primary key (user_id, station)
+);
+alter table public.station_people enable row level security;
+revoke all on public.station_people from public, anon, authenticated;
+insert into public.station_people select id, 'KWES' from auth.users;
+
+create function private.can_open(p_show text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.shows s where s.id = p_show and (
+    s.station in (select p.station from public.station_people p where p.user_id = auth.uid())
+    or exists (select 1 from public.members m where m.show_id = s.id and m.user_id = auth.uid() and (m.role = 'owner' or m.invited))));
+$$;
+
+create or replace function private.need_role(p_show text, p_roles text[]) returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare r text := 'editor';
+begin
+  perform private.need_account();
+  if not exists (select 1 from public.shows where id = p_show) then raise exception 'This show was deleted.' using errcode = '42501'; end if;
+  if not private.can_open(p_show) then raise exception 'This show is not shared with you. Ask for its link.' using errcode = '42501'; end if;
+  if exists (select 1 from public.members where show_id = p_show and user_id = auth.uid() and role = 'owner') then r := 'owner'; end if;
+  if not r = any (p_roles) then raise exception 'Only the person who shared this show can do that.' using errcode = '42501'; end if;
+  return r;
+end $$;
+
+create or replace function public.list_shows() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  return (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', info ->> 'name', 'onAir', info ->> 'onAir', 'archived', archived, 'station', station,
+      'mine', exists (select 1 from public.members m where m.show_id = s.id and m.user_id = auth.uid() and m.role = 'owner')) order by info ->> 'name'), '[]')
+    from public.shows s where private.can_open(s.id));
+end $$;
+
+-- Who is signed in: their stations, and whether they are an admin.
+create function public.my_account() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  return jsonb_build_object('admin', exists (select 1 from public.admins where user_id = auth.uid()),
+    'stations', coalesce((select jsonb_agg(station order by station) from public.station_people where user_id = auth.uid()), '[]'));
+end $$;
+
+drop function public.build_shows(jsonb);
+drop function public.create_show(text, jsonb);
+-- A show for a station can only be made by someone of that station. Without a station, someone can own up to 100 shows.
+create function public.create_show(p_show text, p_info jsonb, p_station text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  if p_station is not null and not exists (select 1 from public.station_people where user_id = auth.uid() and station = p_station) then
+    raise exception 'You are not at %. Ask an admin.', p_station using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.station_people where user_id = auth.uid())
+     and (select count(*) from public.members where user_id = auth.uid() and role = 'owner') >= 100 then
+    raise exception 'You have 100 shows. Delete some, or ask an admin to add you to your station.' using errcode = '42501';
+  end if;
+  insert into public.shows (id, info, station) values (p_show, p_info, p_station);
+  insert into public.members (show_id, user_id, email, role)
+    select p_show, u.id, u.email, 'owner' from auth.users u where u.id = auth.uid();
+end $$;
+
+-- Makes a day's shows for a station in one go: all or none, and never a second one with the same name at that station.
+create function public.build_shows(p_shows jsonb, p_station text default null) returns int
+language plpgsql security definer set search_path = '' as $$
+declare c jsonb; made int := 0;
+begin
+  perform private.need_account();
+  if p_station is null then raise exception 'Making a day''s shows needs a station. Ask an admin to add you to yours.' using errcode = '42501'; end if;
+  if jsonb_array_length(p_shows) > 40 then raise exception 'Too many shows at once.'; end if;
+  perform pg_advisory_xact_lock(7001);
+  for c in select * from jsonb_array_elements(p_shows) loop
+    if exists (select 1 from public.shows where station = p_station and info ->> 'name' = c -> 'info' ->> 'name') then continue; end if;
+    perform public.create_show(c ->> 'id', c -> 'info', p_station);
+    perform public.sync_show(c ->> 'id', 0, '', jsonb_build_object('stories', c -> 'stories'));
+    made := made + 1;
+  end loop;
+  return made;
+end $$;
+
+create or replace function public.archive_shows(p_shows text[], p_archived boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  update public.shows set archived = p_archived where id = any (p_shows) and private.can_open(id);
+end $$;
+
+-- The show's link code and station, for whoever can open it.
+create function public.show_link(p_show text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_role(p_show, '{owner,editor}');
+  return (select jsonb_build_object('link', link, 'station', station) from public.shows where id = p_show);
+end $$;
+
+-- Opening a link: anyone signed in with the right code becomes one of the show's people.
+create function public.join_show(p_show text, p_link text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_name text;
+begin
+  perform private.need_account();
+  select info ->> 'name' into v_name from public.shows where id = p_show and link = p_link;
+  if not found then raise exception 'This link does not work. The show may have been deleted.' using errcode = '42501'; end if;
+  insert into public.members as m (show_id, user_id, email, role, invited)
+    select p_show, u.id, u.email, 'editor', true from auth.users u where u.id = auth.uid()
+    on conflict (show_id, user_id) do update set invited = true;
+  return jsonb_build_object('name', v_name);
+end $$;
+
+-- Admins: everyone's stations, and setting them.
+create or replace function public.admin_users() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_admin();
+  return coalesce((select jsonb_agg(jsonb_build_object('id', u.id, 'email', u.email, 'me', u.id = auth.uid(),
+      'admin', exists (select 1 from public.admins a where a.user_id = u.id),
+      'stations', coalesce((select jsonb_agg(p.station order by p.station) from public.station_people p where p.user_id = u.id), '[]'),
+      'off', coalesce(u.banned_until > now(), false), 'last', u.last_sign_in_at) order by u.email) from auth.users u), '[]');
+end $$;
+
+create function public.admin_set_stations(p_user uuid, p_stations text[]) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_admin();
+  if not exists (select 1 from auth.users where id = p_user) then raise exception 'That account is gone.' using errcode = '22023'; end if;
+  if exists (select 1 from unnest(p_stations) s where s !~ '^[A-Z0-9]{2,8}$') then
+    raise exception 'Call letters are 2 to 8 capital letters or numbers, like KWES.' using errcode = '22023';
+  end if;
+  delete from public.station_people where user_id = p_user;
+  insert into public.station_people select p_user, s from unnest(p_stations) s group by s;
+end $$;
+
+revoke all on function private.can_open(text) from public, anon, authenticated;
+revoke all on function public.my_account(), public.create_show(text, jsonb, text), public.build_shows(jsonb, text), public.show_link(text),
+  public.join_show(text, text), public.admin_set_stations(uuid, text[]) from public, anon;
+grant execute on function public.my_account(), public.create_show(text, jsonb, text), public.build_shows(jsonb, text), public.show_link(text),
+  public.join_show(text, text), public.admin_set_stations(uuid, text[]) to authenticated;
