@@ -529,23 +529,44 @@ function topOf(p) {
 }
 
 // Remember which paragraph is at the reading line, so that edits or resizing don't lose the place.
+// Where the reader is, so a change anywhere in the script doesn't move the line being read.
+function linesOf() {
+  let story = "";
+  return [...script.children].map(p => ({ text: p.scriptText, story: story = p.story || story }));
+}
 function getPlace() {
   const all = [...script.children];
   let index = all.findIndex(p => p.offsetTop + p.offsetHeight > pos);
   if (index < 0) index = all.length - 1;
   const p = all[index];
-  return p ? { index, text: p.scriptText, part: (pos - p.offsetTop) / (p.offsetHeight || 1) } : null;
+  return p ? { index, text: p.scriptText, part: (pos - p.offsetTop) / (p.offsetHeight || 1), lines: linesOf() } : null;
 }
 function setPlace(place) {
   const all = [...script.children];
   if (!place || !all.length) { pos = 0; return; }
-  let best = -1;
-  all.forEach((p, i) => {
-    if (p.scriptText === place.text &&
-        (best < 0 || Math.abs(i - place.index) < Math.abs(best - place.index))) best = i;
-  });
-  const p = all[best < 0 ? Math.min(place.index, all.length - 1) : best];
-  pos = topOf(p) + place.part * p.offsetHeight;
+  const old = place.lines, now = linesOf();
+  // Lines such as a presenter's name are in many stories, so the lines around them decide which one it is.
+  const alike = (a, b, step) => { let n = 0; while (n < 40 && old[a += step] && old[a].text === now[b += step]?.text) n++; return n; };
+  const whereIs = a => {
+    let best = -1, most = -1;
+    now.forEach((line, b) => {
+      if (line.text !== old[a].text || line.story !== old[a].story) return;
+      const score = alike(a, b, -1) + alike(a, b, 1);
+      if (score > most || score === most && Math.abs(b - a) < Math.abs(best - a)) { best = b; most = score; }
+    });
+    return best;
+  };
+  let at = whereIs(place.index), part = place.part;
+  if (at < 0) {   // this line was changed or removed: use the nearest lines that are still there
+    let before = place.index - 1, after = place.index + 1, b = -1, a = -1;
+    while (before >= 0 && (b = whereIs(before)) < 0) before--;
+    while (after < old.length && (a = whereIs(after)) <= b) after++;
+    if (after >= old.length) a = all.length - 1;
+    at = Math.min(b + place.index - before, a);
+    if (at === a) part = 0;
+  }
+  const p = all[Math.max(0, at)];
+  pos = topOf(p) + part * p.offsetHeight;
 }
 
 let shown = "";   // the script on screen, to notice saves that change nothing
