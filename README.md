@@ -4,8 +4,11 @@ A teleprompter that runs from Word documents. It works online in Edge or Chrome,
 
 - Opens .docx files and updates when the document is saved
 - Read rates for each presenter, or from lines such as `PROMPTER - RATE 14` in the script
+- A Show menu to hide story titles, cues, production lines or package endings, so only the words are left
 - Follows the presenter's voice, holds through ad libs and picks up again, with a sound meter to show that the microphone works
 
 `Prompter.html` is the whole prompter. `Start-Prompter.ps1` is the launcher for offline PCs. `sw.js` lets the web version open without internet. After changing any of the files in the zip, run `build.ps1` to rebuild `WordPrompter.zip`.
+
+On an offline PC, Follow voice uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with a streaming speech model if they are in a `speech` folder next to the launcher. That folder is not in this repository. Where it exists, `build.ps1` also makes `WordPrompter-offline.zip`, which includes it. Without it, Follow voice uses the recognizer built into Windows, which often mishears.
 
 Don't put real scripts in this repository: everything in it is also on the public website.

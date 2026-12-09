@@ -5,3 +5,6 @@ settings.json
 *.docx
 !Sample Script.docx
 !Sample Newscast.docx
+# The speech engine and model: too large for GitHub, and the model is not cleared for publishing
+speech/
+WordPrompter-offline.zip

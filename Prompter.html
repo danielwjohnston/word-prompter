@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Word Prompter</title>
 <style>
-  :root { --size: 72px; --width: 80%; --line: 35vh; }
+  :root { --size: 72px; --width: 80%; --line: 25vh; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
     font-family: "Segoe UI", Arial, sans-serif; }
@@ -21,6 +21,11 @@
   #script .cue { color: #9a9a9a; font-style: italic; }
   #script .who { color: #7be08a; font-style: normal; }
   #script p.note { color: #9a9a9a; font-size: .5em; margin-bottom: .3em; }
+  #script p.heading.quiet { font-size: .5em; margin-bottom: .3em; }   /* nothing to read in this one */
+  /* The Show menu */
+  .hide-titles p.heading:not(.quiet), .hide-empty p.empty, .hide-blocks p.note:not(.sot), .hide-sot p.sot,
+  .hide-cues .cue:not(.who), .hide-names .who, .hide-cues p.cues:not(:has(.who)), .hide-names p.cues:not(:has(.cue:not(.who))),
+  .hide-cues.hide-names p.cues { display: none; }
   #marker { position: fixed; left: 12px; top: calc(var(--line) + var(--size) * .4); width: 0; height: 0;
     border: 14px solid transparent; border-left: 22px solid #ff5a4f; pointer-events: none; }
   /* Voice: green while following, amber while waiting for words from the script */
@@ -30,6 +35,9 @@
   #meter { position: fixed; left: 16px; top: calc(var(--line) + var(--size) * .4 + 44px); width: 10px; height: 110px;
     border: 1px solid #777; border-radius: 3px; overflow: hidden; background: #222; pointer-events: none; }
   #meter div { position: absolute; inset: 0; transform: scaleY(0); transform-origin: bottom; background: #43d17a; transition: transform .12s linear; }
+  #meter.loud div { background: #ff5a4f; }   /* too loud: the sound is distorted */
+  #heard { position: fixed; left: 16px; bottom: 14px; max-width: 70%; color: #b5b5b5; font-size: 18px; pointer-events: none; display: none; }
+  body.waiting.quiet #heard { display: block; }
   #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px 18px;
     align-items: center; justify-content: center; padding: 12px 16px; background: #1b1b1bf2;
     transition: opacity .25s; font-size: 15px; }
@@ -61,6 +69,10 @@
   dialog input { display: block; width: 100%; margin-top: 5px; }
   dialog .group { justify-content: flex-end; }
   #rateRemove { margin-right: auto; }
+  #showDialog { width: 440px; }
+  #showDialog label { display: flex; align-items: center; gap: 10px; }
+  #showDialog input { width: 20px; height: 20px; margin: 0; }
+  #showDialog::backdrop { background: none; }   /* so the change can be seen in the script */
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -68,6 +80,7 @@
 <div id="stage"><div id="script"></div></div>
 <div id="marker" hidden></div>
 <div id="meter" role="img" aria-label="Microphone sound level" hidden><div></div></div>
+<div id="heard"></div>
 
 <div id="welcome">
   <h1>Word Prompter</h1>
@@ -80,8 +93,10 @@
 <div id="bar">
   <button id="open" title="O">Open</button>
   <span id="name"></span>
-  <button id="play" class="primary" title="Space">Start</button>
+  <button id="play" class="primary" title="Space">Start (Space)</button>
   <button id="voice" aria-pressed="false" title="V" hidden>Follow voice</button>
+  <button id="autoNext" aria-pressed="true" title="A. When this is off, the script only moves when it hears the presenter read it." hidden>Auto next story</button>
+  <select id="mic" aria-label="Microphone" title="Microphone" hidden></select>
   <button id="restart" title="Home">Back to top</button>
   <span class="group"><label for="reader">Read rate</label> <select id="reader"></select>
     <button id="saveRate">Save rate</button></span>
@@ -91,6 +106,7 @@
     <span class="value" id="sizeValue"></span><button id="bigger" aria-label="Bigger text" title="+">+</button></span>
   <span class="group">Width <button id="narrower" aria-label="Narrower text" title="[">&minus;</button>
     <span class="value" id="widthValue"></span><button id="wider" aria-label="Wider text" title="]">+</button></span>
+  <button id="show" title="S">Show...</button>
   <button id="mirror" aria-pressed="false" title="M">Mirror</button>
   <button id="full" title="F">Full screen</button>
   <span id="left"></span>
@@ -104,6 +120,19 @@
       <button type="button" id="rateCancel">Cancel</button><button class="primary">Save</button></div>
   </form>
 </dialog>
+<dialog id="showDialog" aria-labelledby="showTitle">
+  <form method="dialog">
+    <h2 id="showTitle">Show in the script</h2>
+    <label><input type="checkbox" value="titles"> Story titles</label>
+    <label><input type="checkbox" value="names"> Names and cues in {curly} brackets</label>
+    <label><input type="checkbox" value="cues"> Cues in [square] brackets</label>
+    <label><input type="checkbox" value="blocks"> Production lines (CAMERA, CLIP, L3)</label>
+    <label><input type="checkbox" value="sot"> End of sound bites and packages</label>
+    <label><input type="checkbox" value="empty"> Items with nothing to read (breaks, opens)</label>
+    <div class="group"><button type="button" id="showWords">Only the words</button>
+      <button type="button" id="showAll">Everything</button><button class="primary">Done</button></div>
+  </form>
+</dialog>
 <div id="message" role="status" hidden></div>
 <input type="file" id="picker" accept=".docx" hidden>
 
@@ -113,12 +142,13 @@ const $ = id => document.getElementById(id);
 const stage = $("stage"), script = $("script");
 
 // ---------- Settings ----------
-const settings = { wpm: 130, size: 72, width: 80, mirror: false, voice: false, readers: [], reader: "" };
+const settings = { wpm: 130, size: 72, width: 80, mirror: false, voice: false, autoNext: true, hide: [], mic: "", readers: [], reader: "" };
 // Cuez rates are characters a second, counting five characters to a word, so each point is 12 words a minute.
 const CUEZ_WPM = 12;
 const PRESETS = [["Slow", 110], ["Normal", 130], ...[12, 13, 14, 15].map(r => ["Rate " + r, r * CUEZ_WPM])];
 let scriptRates = false;   // the script has its own read rates
 let useScript = false;     // and they set the speed,
+let path = null;           // see getPath
 let sections = null;       // see getSections
 let trim = 0;              // give or take this many percent
 const fromLauncher = location.hostname === "localhost" && location.pathname.endsWith("/prompter");
@@ -219,6 +249,45 @@ function readCuez(paragraphs) {
     if (!line && !reading) continue;
     para.wpm = wpm;
     out.push(para);
+  }
+  return foldNotes(out);
+}
+
+// Keeps what is between two stories short, so the next story is in view before the presenter gets to it.
+// Production lines share one line. Of a long sound bite or package only the end is shown: that is the presenter's cue.
+function foldNotes(paragraphs) {
+  const out = [];
+  let title = null;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i];
+    if (para.heading) {
+      while (out.length && !out[out.length - 1].text.trim()) out.pop();
+      para.quiet = true;   // until something to read is found
+      title = para;
+    }
+    if (!para.note) {
+      if (title && !para.heading && para.text.replace(/\[[^\]]*\]|\{[^}]*\}/g, "").trim()) title.quiet = false;
+      out.push(para);
+      continue;
+    }
+    const blocks = new Set(), bite = [];
+    let inBite = false;
+    for (; paragraphs[i]?.note; i++) {
+      const line = paragraphs[i].text.trim();
+      if (/^SOT SCRIPT$/i.test(line)) inBite = true;
+      else if (inBite && !isBlock(line)) bite.push(line);
+      else if (line) blocks.add(line);
+    }
+    i--;
+    const add = (text, sot) => out.push({ ...para, text, runs: [{ text }], sot });
+    if (blocks.size) add([...blocks].join("  \u00b7  "));
+    const said = bite.join(" ").split(/\s+/).filter(Boolean);
+    if (said.length) add(said.length > 20 ? "SOT ends: \u2026 " + said.slice(-12).join(" ") : "SOT: " + said.join(" "), true);
+  }
+  let empty = false;
+  for (const para of out) {
+    if (para.heading) empty = para.quiet;
+    para.empty = empty && !para.sot;
   }
   return out;
 }
@@ -334,6 +403,8 @@ function render(paragraphs) {
     const p = document.createElement("p");
     if (para.heading) p.classList.add("heading");
     if (para.note) p.classList.add("note");
+    for (const kind of ["quiet", "empty", "sot"]) if (para[kind]) p.classList.add(kind);
+    if (/[\[{]/.test(para.text) && !para.text.replace(/\[[^\]]*\]|\{[^}]*\}/g, "").trim()) p.classList.add("cues");
     p.scriptText = para.text;
     if (para.label) {
       p.append(para.label);
@@ -373,7 +444,13 @@ function render(paragraphs) {
   });
   scriptRates = nodes.some(p => p.wpm);
   if (!scriptRates) useScript = false;
-  sections = null;
+  sections = path = null;
+}
+
+// The top of a paragraph, or of the next one that is shown.
+function topOf(p) {
+  while (p && !p.offsetHeight) p = p.nextElementSibling;
+  return p ? p.offsetTop : script.offsetHeight;
 }
 
 // Remember which paragraph is at the reading line, so that edits or resizing don't lose the place.
@@ -393,7 +470,7 @@ function setPlace(place) {
         (best < 0 || Math.abs(i - place.index) < Math.abs(best - place.index))) best = i;
   });
   const p = all[best < 0 ? Math.min(place.index, all.length - 1) : best];
-  pos = p.offsetTop + place.part * p.offsetHeight;
+  pos = topOf(p) + place.part * p.offsetHeight;
 }
 
 async function load(file, keepPlace) {
@@ -563,7 +640,7 @@ class Follower {
         if (w < 0.6 && !(i && j > 1 && this.worth(heard[i - 1])[j - 2])) continue;   // "the" alone proves nothing
         const away = j - 1 - this.at;
         const zone = away >= -3 && away <= 20 ? 0 : away >= -40 && away <= 60 ? 1 : 2;
-        const value = s - unused * 0.3 - [0, 0.7, 1.5][zone];
+        const value = s - unused * 0.3 - [0, 0.7, 1.5][zone] - (away < -3 ? 1 : 0);   // of two equal places, the one ahead
         if (s >= [1.6, 2.4, 3.2][zone] && c >= [2, 3, 4][zone] && (!best || value > best.value))
           best = { value, index: j - 1, zone };
       }
@@ -604,34 +681,175 @@ function findSpokenWords() {
   }
   follow = new Follower(spoken);
 }
-function spotPos(index, startOfLine) {   // the scroll position that puts this word at the reading line
-  const range = document.createRange(), { node, start, end } = spots[index];
-  range.setStart(node, start);
-  range.setEnd(node, end);
-  const word = range.getBoundingClientRect(), all = script.getBoundingClientRect();
-  const across = settings.mirror ? (all.right - word.left) / all.width : (word.right - all.left) / all.width;
-  return word.top - all.top + (startOfLine ? 0 : Math.max(0, Math.min(1, across)) * settings.size * 0.9);
+// Where to scroll to as each word is said. It moves on evenly along each line, so the next line is at the reading line when it is needed.
+function getPath() {
+  if (path) return path;
+  const range = document.createRange(), top = script.getBoundingClientRect().top, size = settings.size;
+  const tops = spots.map(({ node, start, end }) => {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    return range.getBoundingClientRect().top - top;
+  });
+  const even = [];
+  for (let i = 0, next; i < tops.length; i = next) {
+    for (next = i + 1; next < tops.length && Math.abs(tops[next] - tops[i]) < size / 2;) next++;
+    const rise = next < tops.length ? Math.min(tops[next] - tops[i], size * 2.8) : size * 0.9;   // keep a story's last line in view until it is read
+    for (let j = i; j < next; j++) even.push(tops[i] + rise * (j - i + 1) / (next - i));
+  }
+  // Average with the words around, so that short lines and gaps between paragraphs don't change the speed suddenly.
+  const at = [];
+  for (let first = 0, last; first < even.length; first = last + 1) {
+    for (last = first; last < even.length - 1 && !spots[last].last;) last++;
+    for (let i = first; i <= last; i++) {
+      const around = Math.min(3, i - first, last - i);
+      at.push(even.slice(i - around, i + around + 1).reduce((sum, y) => sum + y, 0) / (around * 2 + 1));
+    }
+  }
+  return path = { tops, at };
 }
-// Where to scroll to. When a story is finished, bring up the next one so the presenter can see what to say.
+
+let speed = 0, pace = 0;             // pixels a second, and words a second
+let farToGo = false;                 // on the way to the next story, or past a skipped part
+let paced = { at: -1, time: 0 };     // when the presenter's place last changed
+function trackPace(now) {
+  const said = follow.at - paced.at, seconds = (now - paced.time) / 1000;
+  if (!said) return;
+  if (said > 0 && said <= 20 && seconds < 2) pace += (Math.min(said / seconds, 5) - pace) * (1 - Math.exp(-seconds / 1.5));
+  paced = { at: follow.at, time: now };
+}
+// After the last words in the script: the next item, such as a break, or just past the words if there is none.
+function afterLast() {
+  let p = spots[spots.length - 1].node.parentElement.closest("p").nextElementSibling;
+  while (p && !(p.matches(".heading") && p.offsetHeight)) p = p.nextElementSibling;
+  return p ? p.offsetTop : endPos() - settings.size * 0.5;   // not the very end, which would stop the prompter
+}
+// When a story is finished, bring up the next one so the presenter can see what to say.
 function voiceTarget() {
-  const showNext = index => spotPos(index, true);
-  if (follow.at < 0) return spots.length ? showNext(0) : pos;
-  const quiet = performance.now() - heardAt;
-  for (let i = follow.at; i < Math.min(follow.at + 4, spots.length - 1); i++)   // its last words may be misheard
-    if (spots[i].last && quiet > (i === follow.at ? 700 : 2500)) return showNext(i + 1);
-  return heardAt ? spotPos(follow.at) : pos;
+  const { tops, at } = getPath();
+  if (follow.at < 0) return spots.length && settings.autoNext ? tops[0] : pos;
+  let last = follow.at;
+  while (last < spots.length - 1 && !spots[last].last) last++;
+  const finished = last === follow.at || (heardAt && last - follow.at < 4 && performance.now() - heardAt > 2500);   // its last words may be misheard
+  if (settings.autoNext && finished) {
+    if (last < spots.length - 1) return tops[last + 1];
+    if (heardAt) return afterLast();
+  }
+  if (!heardAt) return pos;
+  // Recognizing a word and moving to it take about a second together, so aim that far ahead, within the story.
+  const ahead = Math.min(follow.at + Math.min(pace, 3), last), i = Math.floor(ahead);
+  return at[i] + ((at[i + 1] ?? at[i]) - at[i]) * (ahead - i);
+}
+// Moves like a hand on a scroll wheel: words are heard in bursts, but the speed only changes gradually.
+function glide(now, ms) {
+  trackPace(now);
+  let target = voiceTarget();
+  const size = settings.size;
+  if (target < pos && pos - target < size * 4) target = pos;   // a little too far ahead: wait, don't go back
+  const distance = Math.abs(target - pos);
+  if (distance > size * 3.5) farToGo = true; else if (distance < size * 0.3) farToGo = false;
+  const pull = farToGo ? 4.5 : 3, most = size * (farToGo ? 50 : 25);
+  for (let left = ms / 1000; left > 0; left -= 0.005) {
+    const step = Math.min(left, 0.005);
+    let change = pull * pull * (target - pos) - 2 * pull * speed;
+    if (change * speed >= 0) change = Math.max(-most, Math.min(most, change));   // set off gently, even when it is far
+    speed += change * step;
+    pos += speed * step;
+  }
 }
 function syncVoice() {   // after the operator moves the script, listen from there
-  let low = 0, high = spots.length;
+  const { at } = getPath();
+  let low = 0, high = at.length;
   while (low < high) {
     const mid = (low + high) >> 1;
-    if (spotPos(mid) < pos) low = mid + 1; else high = mid;
+    if (at[mid] < pos) low = mid + 1; else high = mid;
   }
   follow.moveTo(low - 1);
+  speed = pace = heardAt = 0;   // stay here until words from the script are heard
+  farToGo = false;
+  paced = { at: follow.at, time: performance.now() };
 }
 const usingVoice = () => canListen && settings.voice;
 
-// The installed prompter asks its helper on this PC. The web version uses the browser's online speech service.
+// The page opens the microphone, so the browser asks for permission and shows when it is on.
+// It stays on while Follow voice is on, so the meter can be checked before starting.
+let micOpening = null;
+const openMic = () => micOpening ??= startMic().catch(e => {
+  micOpening = null;
+  throw new Error({ NotAllowedError: "The microphone isn't allowed. Click the icon to the left of the address, allow the microphone, then reload this page.",
+    NotFoundError: "No microphone was found.",
+    NotReadableError: "Windows can't use this microphone. Check that it is connected and allowed in Privacy settings." }[e.name] || e.message);
+});
+function closeMic() {
+  micOpening?.then(mic => mic.close(), () => {});
+  micOpening = null;
+  $("meter").hidden = $("mic").hidden = true;
+}
+async function startMic() {
+  const get = id => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, autoGainControl: true,
+    echoCancellation: false, ...(id && { deviceId: { exact: id } }) } });
+  let stream = await get();   // the names of the microphones are only known after this
+  const found = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput" && !["default", "communications"].includes(d.deviceId));
+  const chosen = found.find(d => d.label === settings.mic);
+  if (chosen) { stream.getTracks().forEach(t => t.stop()); stream = await get(chosen.deviceId); }
+  const track = stream.getAudioTracks()[0], context = new AudioContext({ sampleRate: 16000 });
+  const code = `registerProcessor("tap", class extends AudioWorkletProcessor {
+    constructor() { super(); this.part = new Float32Array(1600); this.n = 0; }
+    process([input]) {
+      for (const x of input[0] || []) { this.part[this.n++] = x; if (this.n === 1600) { this.port.postMessage(this.part); this.n = 0; } }
+      return true;
+    } });`;
+  const address = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  await context.audioWorklet.addModule(address);
+  URL.revokeObjectURL(address);
+  const tap = new AudioWorkletNode(context, "tap");
+  let pieces = [], closed = false, tooLoudAt = -1000;
+  const mic = {
+    label: track.label, loudest: 0, keep: false,
+    take() { const sound = new Blob(pieces); pieces = []; return sound; },
+    close() { closed = true; track.stop(); context.close(); },
+  };
+  tap.port.onmessage = ({ data }) => {   // a tenth of a second of sound
+    if (closed) return;
+    const peak = data.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
+    const level = Math.max(0, Math.min(1, 1 + Math.log10(peak || 1e-9) / 2.5));   // -50 dB is 0
+    mic.loudest = Math.max(mic.loudest, level);
+    $("meter").hidden = false;
+    $("meter").firstChild.style.transform = `scaleY(${level})`;
+    if (peak > 0.98) tooLoudAt = performance.now();
+    $("meter").classList.toggle("loud", performance.now() - tooLoudAt < 1000);
+    if (mic.keep) pieces.push(Int16Array.from(data, x => Math.max(-1, Math.min(1, x)) * 32767));
+  };
+  context.createMediaStreamSource(stream).connect(tap).connect(context.destination);   // the tap gives out silence
+  context.resume();
+  addEventListener("pointerdown", () => { if (!closed) context.resume(); }, { once: true });
+  track.onended = () => {
+    if (closed) return;
+    closeMic();
+    if (playing) setPlaying(false);
+    say("The microphone was disconnected or turned off.", true);
+  };
+  if (fromLauncher) {   // the web version's speech service always uses the browser's own choice
+    $("mic").replaceChildren(...found.map(d => new Option(d.label, d.label)));
+    $("mic").value = chosen ? chosen.label : (found.find(d => track.label.endsWith(d.label)) || found[0])?.label;
+    $("mic").hidden = false;
+  }
+  return mic;
+}
+// The installed prompter listens as soon as there is a script, so the presenter can just read. It holds still until it hears the script.
+function readyMic() {
+  if (!usingVoice()) return;
+  if (fromLauncher && words) setPlaying(true);
+  else openMic().catch(e => say(e.message, true, 15000));
+}
+$("mic").onchange = e => {
+  settings.mic = e.target.value;
+  e.target.blur();
+  closeMic();
+  apply();
+  if (playing) listen(); else readyMic();
+};
+
+// The installed prompter's helper on this PC turns the sound into words. The web version uses the browser's online speech service.
 function webEar() {
   const heard = [];
   let problem = "", stopped = false;
@@ -654,26 +872,9 @@ function webEar() {
   };
   ear.onend = () => { if (!stopped && !problem) setTimeout(() => { if (!stopped) try { ear.start(); } catch {} }, 100); };
   ear.start();
-  // The speech service doesn't report the sound level, so measure it here for the meter.
-  let sound = null, context = null, meter = null;
-  navigator.mediaDevices?.getUserMedia({ audio: true }).then(stream => {
-    if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
-    sound = stream;
-    context = new AudioContext();
-    meter = context.createAnalyser();
-    context.createMediaStreamSource(stream).connect(meter);
-  }).catch(() => {});
   return {
-    mic: () => sound?.getAudioTracks()[0]?.label || "",
-    level() {   // 0 to 100, or undefined until the microphone is on
-      if (!meter) return undefined;
-      const wave = new Float32Array(meter.fftSize);
-      meter.getFloatTimeDomainData(wave);
-      const peak = wave.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
-      return Math.round(Math.max(0, Math.min(1, 1 + Math.log10(peak || 1e-9) / 2.5)) * 100);   // -50 dB is 0
-    },
     take() { if (problem) throw new Error(problem); return heard.splice(0); },
-    stop() { stopped = true; ear.abort(); sound?.getTracks().forEach(t => t.stop()); context?.close(); },
+    stop() { stopped = true; ear.abort(); },
   };
 }
 
@@ -687,22 +888,25 @@ async function listen() {
   };
   syncVoice();
   heardAt = 0;   // hold still until words from the script are heard
-  let ear = null, warned = false, loudest;
-  const began = performance.now();
+  let ear = null, mic = null, warned = false;
+  $("heard").textContent = "";
   try {
+    mic = await openMic();
+    if (!current()) return;
+    mic.take();
+    mic.keep = fromLauncher;
+    mic.loudest = 0;
+    const began = performance.now();
     if (fromLauncher) await ask("listen", "start"); else ear = webEar();
     while (current()) {
-      const news = ear ? { heard: ear.take(), level: ear.level(), mic: ear.mic() } : await (await ask("heard")).json(), heard = news.heard;
-      if (news.level !== undefined) {
-        loudest = Math.max(loudest || 0, news.level);
-        $("meter").hidden = false;
-        $("meter").firstChild.style.transform = `scaleY(${news.level / 100})`;
-      }
-      if (loudest < 5 && !heardAt && !warned && performance.now() - began > 5000) {
+      const heard = ear ? ear.take() : (await (await ask("heard", mic.take())).json()).heard;
+      if (mic.loudest < 0.05 && !heardAt && !warned && performance.now() - began > 5000) {
         warned = true;
-        say(`Almost no sound is coming from the microphone${news.mic ? ' "' + news.mic + '"' : ""}. To use another one, change it in Windows Settings > System > Sound > Input, then stop and start here.`, true, 20000);
+        say(`Almost no sound is coming from "${mic.label}". ${fromLauncher ? "Move the mouse and choose another microphone next to Follow voice." : "Choose another microphone in the browser."}`, true, 20000);
       }
+      if (warned === true && mic.loudest >= 0.2) { warned = "done"; $("message").hidden = true; }
       if (!current()) break;
+      if (heard.length) $("heard").textContent = "Heard: " + heard[heard.length - 1].slice(1).split(" ").slice(-12).join(" ");
       for (const item of heard) if (follow.hear(item.slice(1), item[0] === "F")) heardAt = performance.now();
       document.body.classList.toggle("following", performance.now() - heardAt < 2500);
       document.body.classList.toggle("waiting", performance.now() - heardAt >= 2500);
@@ -713,8 +917,8 @@ async function listen() {
   }
   ear?.stop();
   if (turn === listening) {
+    if (mic) mic.keep = false;
     document.body.classList.remove("following", "waiting");
-    $("meter").hidden = true;
     if (fromLauncher) ask("listen", "stop").catch(() => {});
   }
 }
@@ -728,7 +932,7 @@ function getSections() {
   for (const p of script.children) {
     const last = list[list.length - 1], quiet = scriptRates && p.matches(".heading, .note");
     if (last && last.quiet === quiet && (quiet || last.wpm === p.wpm)) last.said += p.said;
-    else list.push({ top: list.length ? p.offsetTop : 0, quiet, wpm: p.wpm, said: p.said });
+    else list.push({ top: list.length ? topOf(p) : 0, quiet, wpm: p.wpm, said: p.said });
   }
   list.forEach((s, i) => { s.height = (list[i + 1]?.top ?? script.offsetHeight) - s.top; });
   return sections = list;
@@ -754,9 +958,10 @@ function readTime(from) {   // seconds of reading after this position
     n + secondsOf(s) * Math.max(0, Math.min(1, (s.top + s.height - from) / (s.height || 1))), 0);
 }
 
+const READ_LINE = 0.25;   // how far down the window the reading line is; --line in the styles is the same
 function draw() {
   pos = Math.max(0, Math.min(pos, endPos()));
-  script.style.transform = `translateY(${innerHeight * 0.35 - pos}px)`;
+  script.style.transform = `translateY(${innerHeight * READ_LINE - pos}px)`;
   const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   $("left").textContent = words ? `${clock(Math.round(readTime(pos)))} left of ${clock(Math.round(readTime(0)))}` : "";
   $("speedValue").textContent = currentWpm() + " wpm";
@@ -768,7 +973,7 @@ function tick(now) {
   if (!playing) return;
   const ms = Math.min(now - previous, 250);
   if (!usingVoice()) pos += pxPerSecond() * ms / 1000;
-  else pos += (voiceTarget() - pos) * (1 - Math.exp(-ms / 450));
+  else glide(now, ms);
   previous = now;
   draw();
   if (pos >= endPos()) setPlaying(false); else requestAnimationFrame(tick);
@@ -779,7 +984,7 @@ async function setPlaying(on) {
   if (on === playing) return;
   if (on && pos >= endPos()) pos = 0;
   playing = on;
-  $("play").textContent = on ? "Pause" : "Start";
+  $("play").textContent = on ? "Pause (Space)" : "Start (Space)";
   wake();
   if (on) {
     previous = performance.now();
@@ -790,7 +995,7 @@ async function setPlaying(on) {
 }
 
 function jump(direction, selector) {
-  const tops = [...script.querySelectorAll(selector)].filter(p => p.textContent.trim()).map(p => p.offsetTop);
+  const tops = [...script.querySelectorAll(selector)].filter(p => p.textContent.trim()).map(topOf);
   const target = direction > 0 ? tops.find(t => t > pos + 2) : tops.reverse().find(t => t < pos - 20);
   pos = target ?? (direction > 0 ? pos : 0);
   draw();
@@ -808,15 +1013,26 @@ function changeSpeed(step) {   // words a minute, or percent when the script set
   trim = Math.max(-50, Math.min(100, trim + step));
   apply();
 }
+const showBoxes = [...$("showDialog").querySelectorAll("input")];
+function hide(list) { settings.hide = list; apply(); }
+for (const box of showBoxes) box.onchange = () => hide(showBoxes.filter(b => !b.checked).map(b => b.value));
+$("showWords").onclick = () => hide(showBoxes.map(b => b.value));
+$("showAll").onclick = () => hide([]);
 function apply() {
   const place = getPlace();
-  sections = null;
+  sections = path = null;
   document.documentElement.style.setProperty("--size", settings.size + "px");
   document.documentElement.style.setProperty("--width", settings.width + "%");
   stage.classList.toggle("mirror", settings.mirror);
   $("mirror").setAttribute("aria-pressed", settings.mirror);
+  for (const box of showBoxes) {
+    box.checked = !settings.hide.includes(box.value);
+    script.classList.toggle("hide-" + box.value, !box.checked);
+  }
   $("voice").setAttribute("aria-pressed", settings.voice);
   $("voice").hidden = !canListen;
+  $("autoNext").setAttribute("aria-pressed", settings.autoNext);
+  $("autoNext").hidden = !usingVoice();
   $("sizeValue").textContent = settings.size;
   $("widthValue").textContent = settings.width + "%";
   showReaders();
@@ -915,11 +1131,13 @@ const actions = {
     if (settings.voice && !fromLauncher && !playing)
       say("On the web, Follow voice may send microphone sound to your browser's speech service. The installed version keeps it on the PC.", false, 9000);
     apply();
-    if (playing && settings.voice) listen();
+    if (!settings.voice) closeMic(); else if (playing) listen(); else readyMic();
   },
+  autoNext: () => { if (usingVoice()) { settings.autoNext = !settings.autoNext; apply(); } },
   slower: () => changeSpeed(-5), faster: () => changeSpeed(5),
   smaller: () => change("size", -4, 24, 200), bigger: () => change("size", 4, 24, 200),
   narrower: () => change("width", -5, 30, 95), wider: () => change("width", 5, 30, 95),
+  show: () => $("showDialog").showModal(),
   mirror: () => { settings.mirror = !settings.mirror; apply(); },
   full: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}),
 };
@@ -930,19 +1148,19 @@ const keys = {
   ArrowLeft: () => jump(-1, "p"), ArrowRight: () => jump(1, "p"),
   PageUp: () => jumpSection(-1), PageDown: () => jumpSection(1),
   Home: actions.restart, "+": actions.bigger, "=": actions.bigger, "-": actions.smaller,
-  "[": actions.narrower, "]": actions.wider, m: actions.mirror, v: actions.voice, f: actions.full, o: actions.open,
+  "[": actions.narrower, "]": actions.wider, s: actions.show, m: actions.mirror, v: actions.voice, a: actions.autoNext, f: actions.full, o: actions.open,
 };
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  if ($("rateDialog").open || e.target.closest?.("select, input")) return;
+  if (document.querySelector("dialog[open]") || e.target.closest?.("select, input")) return;
   const run = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (!run) return;
   e.preventDefault();
-  if (e.repeat && [" ", "m", "v", "f", "o"].includes(e.key.toLowerCase())) return;
+  if (e.repeat && [" ", "m", "v", "a", "f", "o"].includes(e.key.toLowerCase())) return;
   run();
 });
 // A focused button would otherwise also react when Space is released.
-addEventListener("keyup", e => { if (e.key === " " && !$("rateDialog").open) e.preventDefault(); });
+addEventListener("keyup", e => { if (e.key === " " && !document.querySelector("dialog[open]")) e.preventDefault(); });
 addEventListener("wheel", e => {
   if (e.ctrlKey) return;
   pos += e.deltaY * (e.deltaMode === 1 ? 30 : 1);
@@ -950,9 +1168,9 @@ addEventListener("wheel", e => {
   syncVoice();
 }, { passive: true });
 
-let resizePlace = null;
-new ResizeObserver(() => { sections = null; if (resizePlace) setPlace(resizePlace); draw(); }).observe(stage);
-setInterval(() => { resizePlace = getPlace(); }, 200);
+let resizePlace = null, placedAt = 0;
+new ResizeObserver(() => { sections = path = null; const since = pos - placedAt; if (resizePlace) { setPlace(resizePlace); pos += since; } draw(); }).observe(stage);
+setInterval(() => { resizePlace = getPlace(); placedAt = pos; }, 200);
 
 let quietTimer;
 function wake() {
@@ -997,6 +1215,7 @@ if (fromLauncher) {
       if (reply.ok) { Object.assign(settings, await reply.json()); savedText = ""; apply(); }
     } catch {}   // keep the settings this browser already has
     try { await openFile(await served.getFile(), served); } catch (e) { say(e.message, true); }
+    readyMic();
   })();
 }
 </script>

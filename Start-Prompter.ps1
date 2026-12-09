@@ -52,38 +52,166 @@ function Update-Latest {
     $latest.Info = $info
 }
 
-# Listens to the default microphone with the speech recognizer built into Windows.
-# It works offline. Nothing is recorded: the words go only to the prompter page.
+# Turns the sound from the page's microphone into words, on this PC. Nothing is recorded or sent anywhere:
+# the words go only to the prompter page. Uses sherpa-onnx with the model in the "speech" folder.
+$speechFolder = Join-Path $PSScriptRoot 'speech'
 $earCode = @'
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using SherpaOnnx;
+
+public class PrompterEar : IDisposable {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibraryExW(string file, IntPtr reserved, int flags);
+
+    static OnlineRecognizer recognizer;
+    readonly OnlineStream stream;
+    readonly Queue<byte[]> sound = new Queue<byte[]>();
+    readonly Queue<string> heard = new Queue<string>();
+    readonly Thread worker;
+    string problem;
+    bool closed;
+
+    // Takes a second or two, so it is done once, when the prompter opens.
+    public static void Load(string folder) {
+        if (recognizer != null) return;
+        // By full path and in this order, so another program's copy of onnxruntime is never used.
+        foreach (string name in new[] { "onnxruntime.dll", "sherpa-onnx-c-api.dll" })
+            if (LoadLibraryExW(Path.Combine(folder, name), IntPtr.Zero, 8) == IntPtr.Zero)
+                throw new Exception("Follow voice could not load " + name + " (error " + Marshal.GetLastWin32Error() + ").");
+        foreach (string name in new[] { "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt" })
+            if (!File.Exists(Path.Combine(folder, name))) throw new Exception("Follow voice is missing " + name + ". Set up Word Prompter again.");
+        var c = new OnlineRecognizerConfig();
+        c.FeatConfig.SampleRate = 16000;
+        c.FeatConfig.FeatureDim = 80;
+        c.ModelConfig.Transducer.Encoder = Path.Combine(folder, "encoder.int8.onnx");
+        c.ModelConfig.Transducer.Decoder = Path.Combine(folder, "decoder.int8.onnx");
+        c.ModelConfig.Transducer.Joiner = Path.Combine(folder, "joiner.int8.onnx");
+        c.ModelConfig.Tokens = Path.Combine(folder, "tokens.txt");
+        c.ModelConfig.NumThreads = 2;
+        c.ModelConfig.Provider = "cpu";
+        c.DecodingMethod = "greedy_search";
+        c.EnableEndpoint = 1;
+        c.Rule1MinTrailingSilence = 2.4f;
+        c.Rule2MinTrailingSilence = 1.0f;
+        c.Rule3MinUtteranceLength = 30;
+        recognizer = new OnlineRecognizer(c);
+    }
+
+    public PrompterEar() {
+        stream = recognizer.CreateStream();
+        worker = new Thread(Work);
+        worker.IsBackground = true;
+        worker.Start();
+    }
+
+    public void Hear(byte[] piece) {   // 16 kHz, 16-bit, mono
+        if (piece.Length < 2) return;
+        lock (sound) { sound.Enqueue(piece); Monitor.Pulse(sound); }
+    }
+
+    void Work() {
+        try {
+            string last = "";
+            while (true) {
+                byte[] piece;
+                lock (sound) {
+                    while (sound.Count == 0 && !closed) Monitor.Wait(sound);
+                    if (closed) return;
+                    piece = sound.Dequeue();
+                }
+                var samples = new float[piece.Length / 2];
+                for (int i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(piece, i * 2) / 32768f;
+                stream.AcceptWaveform(16000, samples);
+                while (recognizer.IsReady(stream)) recognizer.Decode(stream);
+                string text = recognizer.GetResult(stream).Text.Trim();
+                bool ended = recognizer.IsEndpoint(stream);
+                if (text != "" && (ended || text != last)) Add((ended ? "F" : "h") + text);
+                last = text;
+                if (ended) { recognizer.Reset(stream); last = ""; }
+            }
+        } catch (Exception e) { lock (heard) problem = "Follow voice stopped working. " + e.Message; }
+    }
+
+    void Add(string item) {
+        lock (heard) { heard.Enqueue(item); if (heard.Count > 200) heard.Dequeue(); }
+    }
+
+    public string[] Take() {
+        lock (heard) {
+            if (problem != null) throw new Exception(problem);
+            string[] items = heard.ToArray();
+            heard.Clear();
+            return items;
+        }
+    }
+
+    public void Dispose() {
+        lock (sound) { closed = true; Monitor.Pulse(sound); }
+        worker.Join();
+        stream.Dispose();
+    }
+}
+'@
+
+# Without the speech folder, the recognizer built into Windows is used. It understands far less.
+$windowsEarCode = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Speech.AudioFormat;
 using System.Speech.Recognition;
+using System.Threading;
+
+// Sound arrives from the page in small pieces. The recognizer waits here for the next one.
+public class SoundPipe : Stream {
+    readonly Queue<byte[]> pieces = new Queue<byte[]>();
+    int used;
+    bool closed;
+
+    public void Add(byte[] piece) {
+        if (piece.Length == 0) return;
+        lock (pieces) { pieces.Enqueue(piece); Monitor.PulseAll(pieces); }
+    }
+    public void End() { lock (pieces) { closed = true; Monitor.PulseAll(pieces); } }
+
+    public override int Read(byte[] buffer, int offset, int count) {
+        int done = 0;
+        lock (pieces) {
+            while (done < count) {
+                while (pieces.Count == 0 && !closed) Monitor.Wait(pieces);
+                if (closed) break;
+                byte[] piece = pieces.Peek();
+                int n = Math.Min(count - done, piece.Length - used);
+                Buffer.BlockCopy(piece, used, buffer, offset + done, n);
+                done += n;
+                used += n;
+                if (used == piece.Length) { pieces.Dequeue(); used = 0; }
+            }
+        }
+        return done;
+    }
+    public override bool CanRead { get { return true; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return false; } }
+    public override long Length { get { return -1; } }
+    public override long Position { get { return 0; } set { } }
+    public override long Seek(long offset, SeekOrigin origin) { return 0; }
+    public override void SetLength(long value) { }
+    public override void Write(byte[] buffer, int offset, int count) { }
+    public override void Flush() { }
+}
 
 public class PrompterEar : IDisposable {
     readonly SpeechRecognitionEngine engine;
     readonly Queue<string> heard = new Queue<string>();
     string problem;
-    volatile int loudest;
+    readonly SoundPipe sound = new SoundPipe();
 
-    public int TakeLevel() {   // the loudest sound since the last time, 0 to 100, for the meter
-        int level = loudest;
-        loudest = engine.AudioLevel;
-        return level;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct MicInfo {
-        public short Maker, Product; public int Version;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
-        public int Formats; public short Channels, Reserved;
-    }
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-    static extern int waveInGetDevCapsW(IntPtr id, out MicInfo info, int size);
-    public static string MicName() {   // Windows lists the default microphone first, and cuts names to 31 letters
-        MicInfo info;
-        return waveInGetDevCapsW(IntPtr.Zero, out info, Marshal.SizeOf(typeof(MicInfo))) == 0 ? info.Name : "";
-    }
+    public void Hear(byte[] piece) { sound.Add(piece); }
 
     public static RecognizerInfo FindRecognizer() {
         RecognizerInfo english = null;
@@ -100,14 +228,12 @@ public class PrompterEar : IDisposable {
         engine = new SpeechRecognitionEngine(info);
         try {
             engine.LoadGrammar(new DictationGrammar());
-            try { engine.SetInputToDefaultAudioDevice(); }
-            catch (Exception) { throw new Exception("Windows can't use a microphone. Check that one is connected and allowed in Privacy settings."); }
+            engine.SetInputToAudioStream(sound, new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
             engine.SpeechHypothesized += delegate(object o, SpeechHypothesizedEventArgs e) { Add("h" + e.Result.Text); };
             engine.SpeechRecognized += delegate(object o, SpeechRecognizedEventArgs e) { Add("F" + e.Result.Text); };
             engine.SpeechRecognitionRejected += delegate(object o, SpeechRecognitionRejectedEventArgs e) { Add("F" + e.Result.Text); };
-            engine.AudioLevelUpdated += delegate(object o, AudioLevelUpdatedEventArgs e) { if (e.AudioLevel > loudest) loudest = e.AudioLevel; };
             engine.RecognizeCompleted += delegate(object o, RecognizeCompletedEventArgs e) {
-                if (!e.Cancelled) lock (heard) problem = "The microphone stopped working.";
+                if (!e.Cancelled) lock (heard) problem = "Windows speech recognition stopped working.";
             };
             engine.RecognizeAsync(RecognizeMode.Multiple);
         } catch { engine.Dispose(); throw; }
@@ -126,14 +252,21 @@ public class PrompterEar : IDisposable {
         }
     }
 
-    public void Dispose() { engine.RecognizeAsyncCancel(); engine.Dispose(); }
+    public void Dispose() { sound.End(); engine.RecognizeAsyncCancel(); engine.Dispose(); }
 }
 '@
 $voice = @{ Ear = $null; Used = [Diagnostics.Stopwatch]::StartNew() }
 function Initialize-Voice {
-    if (-not ('PrompterEar' -as [type])) {
+    if (Test-Path -LiteralPath $speechFolder) {
+        if (-not ('PrompterEar' -as [type])) {
+            $library = Join-Path $speechFolder 'sherpa-onnx.dll'
+            Add-Type -LiteralPath $library
+            Add-Type -TypeDefinition $earCode -ReferencedAssemblies $library
+        }
+        [PrompterEar]::Load($speechFolder)
+    } elseif (-not ('PrompterEar' -as [type])) {
         Add-Type -AssemblyName System.Speech
-        Add-Type -TypeDefinition $earCode -ReferencedAssemblies System.Speech
+        Add-Type -TypeDefinition $windowsEarCode -ReferencedAssemblies System.Speech
     }
 }
 function Stop-Voice {
@@ -146,6 +279,13 @@ function Install-Prompter {
         $from = Join-Path $PSScriptRoot $name
         $to = Join-Path $InstallFolder $name
         if ($from -ne $to) { Copy-Item -LiteralPath $from -Destination $to -Force }
+    }
+    $speechTo = Join-Path $InstallFolder 'speech'
+    if ((Test-Path -LiteralPath $speechFolder) -and $speechFolder -ne $speechTo) {
+        [void](New-Item -ItemType Directory -Force -Path $speechTo)
+        Get-ChildItem -LiteralPath $speechFolder -File | Copy-Item -Destination $speechTo -Force
+        # Windows refuses to load program files that are marked as coming from another computer.
+        Get-ChildItem -LiteralPath $speechTo -File | Unblock-File
     }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $ShortcutFolder 'Word Prompter.lnk'))
     $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -162,9 +302,13 @@ $listener = $null
 try {
     if ($Setup) {
         Install-Prompter
-        $canListen = try { Initialize-Voice; $null -ne [PrompterEar]::FindRecognizer() } catch { $false }
-        $voiceNote = if ($canListen) { 'Follow voice is available on this PC.' }
-            else { 'Follow voice is not available, because Windows speech recognition could not be used on this PC. Everything else works.' }
+        $script:speechFolder = Join-Path $InstallFolder 'speech'
+        $voiceNote = try {
+            Initialize-Voice
+            if (Test-Path -LiteralPath $speechFolder) { 'Follow voice is ready.' }
+            elseif ([PrompterEar]::FindRecognizer()) { 'Follow voice will use the recognizer built into Windows, which often mishears. The offline bundle has a better one.' }
+            else { 'Follow voice is not available, because this PC has no speech recognizer. Everything else works.' }
+        } catch { "Follow voice is not available. Everything else works.`n$($_.Exception.GetBaseException().Message)" }
         Show-Message "Word Prompter is ready. Drop a Word document on the Word Prompter shortcut on the desktop.`n`n$voiceNote"
         return
     }
@@ -203,7 +347,7 @@ try {
     # An open page asks every second, or about once a minute when hidden. Stop after 10 quiet minutes.
     while ($idle -lt 120) {
         $asked = $pending.Wait(5000)
-        # Turn the microphone off if the page has stopped listening, for example after a reload.
+        # Stop recognizing if the page has stopped listening, for example after a reload.
         if ($voice.Ear -and $voice.Used.Elapsed.TotalSeconds -gt 5) { Stop-Voice }
         if (-not $asked) { $idle++; continue }
         $idle = 0
@@ -248,12 +392,23 @@ try {
                     $voice.Used.Restart()
                     $problem = $null
                     $items = @()
-                    if (-not $voice.Ear) { $problem = 'The microphone was turned off.' }
-                    else { try { $items = @($voice.Ear.Take()) } catch { $problem = $_.Exception.GetBaseException().Message } }
+                    if (-not $voice.Ear) { $problem = 'Listening was stopped.' }
+                    elseif ($context.Request.ContentLength64 -gt 4000000) { throw 'Too much sound at once' }
+                    else {
+                        $sound = New-Object IO.MemoryStream
+                        $context.Request.InputStream.CopyTo($sound)
+                        $voice.Ear.Hear($sound.ToArray())
+                        try { $items = @($voice.Ear.Take()) }
+                        catch { $problem = $_.Exception.GetBaseException().Message }
+                    }
                     if ($problem) { Send-Reply $context 409 'text/plain; charset=utf-8' ($utf8.GetBytes($problem)) }
-                    else { Send-Reply $context 200 'application/json; charset=utf-8' ($utf8.GetBytes((@{ heard = $items; level = $voice.Ear.TakeLevel(); mic = [PrompterEar]::MicName() } | ConvertTo-Json -Compress))) }
+                    else { Send-Reply $context 200 'application/json; charset=utf-8' ($utf8.GetBytes((@{ heard = $items } | ConvertTo-Json -Compress))) }
                 }
-                "${base}document" { Send-Reply $context 200 'application/octet-stream' $latest.Bytes }
+                "${base}document" {
+                    Send-Reply $context 200 'application/octet-stream' $latest.Bytes
+                    # The script is on screen, so get ready to listen. If this fails, the page is told when it asks to listen.
+                    try { Initialize-Voice } catch { }
+                }
                 default { Send-Reply $context 404 'text/plain' ($utf8.GetBytes('Not found')) }
             }
         } catch {
