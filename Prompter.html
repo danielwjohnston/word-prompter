@@ -135,7 +135,7 @@
   </form>
 </dialog>
 <div id="message" role="status" hidden></div>
-<input type="file" id="picker" accept=".docx" hidden>
+<input type="file" id="picker" accept=".docx,.json" hidden>
 
 <script>
 "use strict";
@@ -200,6 +200,7 @@ const attr = (el, name) => el && [...el.attributes].find(a => a.localName === na
 const isOn = el => !!el && !["0", "false", "off", "none"].includes(attr(el, "val"));
 
 async function readDocx(buffer) {
+  if (new Uint8Array(buffer)[0] === 0x7b) return readShow(JSON.parse(new TextDecoder().decode(buffer)));   // "{"
   if (buffer.byteLength > 4 && new DataView(buffer).getUint32(0) === 0xd0cf11e0)
     throw new Error("This is an older .doc file or has a password. In Word, save it as a .docx without a password.");
   const rels = await unzip(buffer, "_rels/.rels");
@@ -263,6 +264,22 @@ function readStoryPages(paragraphs) {
       out.push({ ...title, text, runs: [{ text }], list: null, label: "", heading: true, quiet, empty: quiet });
     }
     for (const para of rest) out.push(title ? { ...para, heading: false, empty: quiet } : para);
+  }
+  return out;
+}
+
+// A show made in Show.html.
+function readShow(show) {
+  if (show?.kind !== "show") throw new Error("This file is not a Word document or a saved show.");
+  const out = [], para = text => ({ text, runs: [{ text }], list: null, label: "" });
+  for (const story of show.blocks.flat()) {
+    const lines = story.script.split("\n").filter(line => line.trim());
+    if (story.skip || !(story.slug.trim() || lines.length)) continue;
+    const quiet = !lines.some(line => line.replace(CUE, "").trim());
+    if (story.talent.trim() && lines.length) lines.unshift(`{***${story.talent.trim()}***}`);
+    out.push({ ...para([story.slug.trim(), story.format.trim()].filter(Boolean).join("  ·  ") || "(no slug)"),
+      story: story.id, heading: true, quiet, empty: quiet });
+    for (const line of lines) out.push({ ...para(line), empty: quiet });
   }
   return out;
 }
@@ -451,6 +468,7 @@ function render(paragraphs) {
     for (const kind of ["quiet", "empty", "sot"]) if (para[kind]) p.classList.add(kind);
     if (/[\[{<]/.test(para.text) && !para.text.replace(CUE, "").trim()) p.classList.add("cues");
     p.scriptText = para.text;
+    p.story = para.story;
     if (para.label) {
       p.append(para.label);
       if (!para.heading) { p.classList.add("bullet"); p.style.marginLeft = para.list.level * 0.8 + "em"; }
@@ -562,7 +580,7 @@ async function openFile(file, newHandle) {
     await load(file, false);
     handle = newHandle || null;
     lastStamp = stampOf(file);
-    if (handle?.fromLauncher) return;
+    if (handle?.fromLauncher || handle?.fromShow) return;
     if (handle) remember(handle);
     else say("Opened. This browser can't watch the file, so open it again after you edit it.");
   } catch (e) { say(e.message, true); }
@@ -572,7 +590,8 @@ async function pick() {
   if (!window.showOpenFilePicker) { $("picker").click(); return; }
   try {
     const [h] = await showOpenFilePicker({ types: [{ description: "Word document",
-      accept: { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] } }] });
+      accept: { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] } },
+      { description: "Saved show", accept: { "application/json": [".json"] } }] });
     await openFile(await h.getFile(), h);
   } catch (e) { if (e.name !== "AbortError") say("Could not open the file. " + e.message, true); }
 }
@@ -587,7 +606,7 @@ async function checkForSave() {
     if (stampOf(file) !== lastStamp) {
       const changed = await load(file, true);
       lastStamp = stampOf(file);
-      if (changed && !playing) say("Updated from Word");
+      if (changed && !playing) say("Script updated");
     }
     failures = 0;
   } catch (e) {
@@ -1268,6 +1287,28 @@ function say(text, isError, ms) {
 apply();
 // On the web, keep a copy so the page still opens when the internet is down.
 if (location.protocol === "https:") navigator.serviceWorker?.register("sw.js").catch(() => {});
+
+// ---------- Opened from Show.html ----------
+// The show is in this browser's storage, so changes there appear here within a second, and the two windows can talk.
+const showId = new URLSearchParams(location.hash.slice(1)).get("show");
+if (showId) {
+  const channel = new BroadcastChannel("show:" + showId);
+  channel.onmessage = ({ data }) => {
+    const p = data?.goTo && [...script.children].find(x => x.story === data.goTo);
+    if (!p) return;
+    pos = topOf(p);
+    draw();
+    syncVoice();
+  };
+  setInterval(() => channel.postMessage({ at: [...script.children].findLast(p => p.story && topOf(p) <= pos + settings.size / 2)?.story || "" }), 500);
+  const source = { fromShow: true, async getFile() {
+    const text = localStorage.getItem("show:" + showId);
+    if (!text) throw new Error("This show is not in this browser. Open it from the show builder.");
+    const { name, saved } = JSON.parse(text);
+    return new File([text], name, { lastModified: saved });
+  } };
+  source.getFile().then(file => openFile(file, source)).catch(e => say(e.message, true));
+}
 
 // ---------- Started from a document by Start-Prompter.ps1 ----------
 // The launcher serves this page and the one document it was given, on this computer only.

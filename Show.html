@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Show builder</title>
+<style>
+  :root { --bg: #14161a; --panel: #1d2026; --line: #343943; --text: #f1f3f5; --dim: #a4acb8; --blue: #1769aa; --sky: #7cc4ff; --green: #7be08a; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: grid; grid-template-rows: auto 1fr; background: var(--bg); color: var(--text); font: 15px/1.4 "Segoe UI", Arial, sans-serif; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { background: #2c313a; border: 1px solid #474e5b; border-radius: 6px; padding: 7px 13px; cursor: pointer; white-space: nowrap; }
+  button:hover { background: #3a404b; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--blue); border-color: #3d8fd1; font-weight: 600; }
+  button.plain { background: none; border-color: transparent; color: var(--dim); padding: 4px 9px; }
+  button.plain:hover { color: var(--text); background: #2c313a; }
+  button[aria-pressed="true"] { background: #7a4b00; border-color: #c98a1d; }
+  input, textarea { background: #121418; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; }
+  :focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; }
+  body > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #name { width: 280px; font-size: 18px; font-weight: 600; }
+  #status { color: var(--dim); margin-right: auto; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); min-height: 0; }
+  #rundown { overflow: auto; border-right: 1px solid var(--line); padding-bottom: 60px; }
+  .cols, .row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 70px 84px 44px; gap: 10px; align-items: center; padding: 8px 16px; }
+  .cols { color: var(--dim); font-size: 13px; position: sticky; top: 0; background: var(--bg); z-index: 2; height: 34px; }
+  .block { display: flex; align-items: center; gap: 10px; padding: 5px 16px; background: var(--panel); border-block: 1px solid var(--line); position: sticky; top: 34px; z-index: 1; }
+  .block b { font-size: 14px; }
+  .block span { color: var(--dim); margin-right: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .row { border-bottom: 1px solid #262a32; border-left: 4px solid transparent; padding-left: 12px; cursor: pointer; }
+  .row:hover { background: #1b1e24; }
+  .row[aria-current="true"] { background: #17324a; }
+  .row.onair { border-left-color: var(--green); }
+  .row.skip > * { opacity: .45; text-decoration: line-through; }
+  .row.before { box-shadow: inset 0 3px 0 var(--sky); }
+  .row.after, .block.after { box-shadow: inset 0 -3px 0 var(--sky); }
+  .row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .slug { font-weight: 600; }
+  .slug.none { color: var(--dim); font-weight: 400; }
+  .format { color: var(--sky); }
+  .talent { color: var(--green); }
+  .time { text-align: right; font-variant-numeric: tabular-nums; }
+  .time.guess { color: var(--dim); }
+  .note { grid-column: 2 / -1; color: var(--dim); font-size: 13px; margin-top: -6px; }
+  #addBlock { margin: 12px 16px; }
+  #story { display: grid; grid-template-rows: auto auto auto 1fr; gap: 12px; padding: 14px 18px; min-height: 0; }
+  #story .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  #story h2 { margin: 0 auto 0 0; font-size: 20px; }
+  .fields { display: grid; grid-template-columns: 2fr 1fr 1fr 90px; gap: 10px; }
+  .fields label { color: var(--dim); font-size: 13px; }
+  .fields input { display: block; margin-top: 3px; color: var(--text); font-size: 15px; }
+  .fields .wide { grid-column: 1 / -1; }
+  #cues { display: flex; flex-wrap: wrap; gap: 6px; }
+  #cues button { padding: 4px 10px; font-size: 13px; color: var(--green); }
+  #script { resize: none; min-height: 200px; height: 100%; font-size: 20px; line-height: 1.5; padding: 14px 16px; }
+  #empty { padding: 60px 24px; color: var(--dim); text-align: center; }
+  dialog { color: var(--text); background: var(--panel); border: 1px solid #474e5b; border-radius: 10px; padding: 22px; width: 480px; max-width: 94vw; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { margin: 0 0 14px; font-size: 20px; }
+  dialog p { color: var(--dim); }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .buttons .last { margin-left: auto; }
+  #list div { display: flex; gap: 8px; margin-bottom: 6px; }
+  #list .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  #message { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; background: #353b46; border-radius: 8px; padding: 10px 16px; z-index: 5; }
+  #message.error { background: #9b2720; }
+  #paper { display: none; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    body { height: auto; }
+    main { grid-template-columns: minmax(0, 1fr); }
+    #rundown { border-right: 0; max-height: 45vh; }
+    .fields { grid-template-columns: 1fr 1fr; }
+  }
+  @media print {
+    @page { margin: 14mm; }
+    html, body { height: auto; display: block; background: #fff; color: #000; color-scheme: light; }
+    body > :not(#paper) { display: none !important; }
+    #paper { display: block; }
+    #paper h1 { font-size: 16pt; margin: 0 0 8px; }
+    #paper table { width: 100%; border-collapse: collapse; font-size: 11pt; }
+    #paper th, #paper td { border: 1px solid #888; padding: 4px 6px; text-align: left; vertical-align: top; }
+    #paper tr { break-inside: avoid; }
+    #paper .blockRow td { background: #ddd; font-weight: 700; print-color-adjust: exact; }
+    #paper section { break-after: page; }
+    #paper section:last-child { break-after: auto; }
+    #paper section header { padding-bottom: 6px; border-bottom: 2px solid #000; margin-bottom: 12px; font-size: 14pt; font-weight: 700; }
+    #paper pre { font: 16pt/1.5 "Segoe UI", Arial, sans-serif; white-space: pre-wrap; margin: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <input id="name" aria-label="Show name" maxlength="80" autocomplete="off">
+  <button id="shows">Shows...</button>
+  <span id="status"></span>
+  <button id="saveCopy" title="Saves the show as a file you can keep, or carry to another laptop">Save a copy</button>
+  <button id="print">Print...</button>
+  <button id="prompter" class="primary">Open prompter</button>
+</header>
+<main>
+  <section id="rundown" aria-label="Rundown"></section>
+  <section id="story" aria-label="Story">
+    <div class="top">
+      <h2 id="pageTitle"></h2>
+      <button id="cue" title="Moves the prompter to this story" disabled>Go to in prompter</button>
+      <button id="skip" aria-pressed="false" title="Keeps the story here but leaves it out of the prompter, the times and the printouts">Skip</button>
+      <button id="up" class="plain" title="Alt+Up in the rundown">Move up</button>
+      <button id="down" class="plain" title="Alt+Down in the rundown">Move down</button>
+      <button id="remove" class="plain">Delete</button>
+    </div>
+    <div class="fields">
+      <label>Slug <input id="slug" maxlength="120" autocomplete="off"></label>
+      <label>Format <input id="format" list="formats" maxlength="30" autocomplete="off"></label>
+      <label>Talent <input id="talent" list="talents" maxlength="60" autocomplete="off"></label>
+      <label>Run time <input id="time" maxlength="8" autocomplete="off" title="Minutes and seconds, such as 1:30. Leave it empty to work it out from the words."></label>
+      <label class="wide">Notes (not in the prompter) <input id="notes" maxlength="300" autocomplete="off"></label>
+    </div>
+    <div id="cues" role="group" aria-label="Add a cue"></div>
+    <textarea id="script" aria-label="Script" spellcheck="true" placeholder="Type what the presenter says. Use the buttons above to add a cue."></textarea>
+  </section>
+  <div id="empty" hidden>Choose a story in the rundown, or add one.</div>
+</main>
+<datalist id="formats"></datalist><datalist id="talents"></datalist>
+<dialog id="showsDialog" aria-labelledby="showsTitle">
+  <h2 id="showsTitle">Shows on this laptop</h2>
+  <div id="list"></div>
+  <p>Shows are kept in this browser only. Use Save a copy for a backup.</p>
+  <div class="buttons"><button id="newShow" class="primary">New show</button><button id="openFile">Open a saved copy</button><button id="closeShows" class="last">Close</button></div>
+</dialog>
+<dialog id="printDialog" aria-labelledby="printTitle">
+  <h2 id="printTitle">Print</h2>
+  <div class="buttons"><button id="printRundown" class="primary">Rundown</button><button id="printScripts" class="primary">Scripts, a page each</button><button id="closePrint" class="last">Cancel</button></div>
+</dialog>
+<input type="file" id="picker" accept=".json" hidden>
+<div id="message" role="status" hidden><span></span><button hidden>Undo</button></div>
+<div id="paper"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const make = (tag, className, text) => {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+};
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+// ---------- The show ----------
+const FIELDS = ["slug", "format", "talent", "time", "notes", "script"];
+const FORMATS = ["RDR", "VO", "SOT", "VO/SOT", "PKG", "LIVE", "WIPE VO", "WX", "OPEN", "BREAK"];
+const CUES = ["TAKE VO", "WIPE VO", "TAKE SOT", "VO CONT", "TAKE PKG", "TAKE LIVE", "BACK ON CAM"];
+const newStory = (slug = "", format = "") => ({ id: newId(), slug, format, talent: "", time: "", notes: "", script: "", skip: false });
+// The same order as the newsroom's Word rundown, with one empty story where the news goes.
+const START = [
+  [["OPEN", "OPEN"], [], ["TEASE 1 - FIRST VIDEO", "WIPE VO"], ["TEASE 1 - SECOND VIDEO", "WIPE VO"], ["BREAK 1", "BREAK"]],
+  [["WX", "WX"], ["TEASE 2 - FIRST VIDEO", "WIPE VO"], ["TEASE 2 - SECOND VIDEO", "WIPE VO"], ["BREAK 2", "BREAK"]],
+  [[], ["TEASE 3", "WIPE VO"], ["BREAK 3", "BREAK"]],
+  [[], ["TEASE 4", "RDR"], ["BREAK 4", "BREAK"]],
+  [["WX RECAP", "RDR"], ["GOODBYE", "RDR"], ["COPYRIGHT", "VO"]],
+];
+const newShow = () => ({ kind: "show", id: newId(), name: "New show", saved: 0, blocks: START.map(b => b.map(s => newStory(...s))) });
+
+// A file may have been changed by hand or come from somewhere else, so take only what is expected.
+function cleanShow(data) {
+  if (data?.kind !== "show" || !Array.isArray(data.blocks)) throw new Error("This file is not a saved show.");
+  const text = (x, most) => typeof x === "string" ? x.slice(0, most) : "";
+  return { kind: "show", id: text(data.id, 40) || newId(), name: text(data.name, 80) || "Show", saved: +data.saved || 0,
+    blocks: data.blocks.slice(0, 26).map(b => (Array.isArray(b) ? b : []).map(s => ({
+      id: text(s?.id, 40) || newId(), ...Object.fromEntries(FIELDS.map(f => [f, text(s?.[f], 100000)])), skip: s?.skip === true }))) };
+}
+
+const KEY = "show:";
+let show, selected = "", channel = null, onAir = "", heardFrom = -Infinity;
+const allStories = () => show.blocks.flat();
+const find = id => {
+  for (const [b, block] of show.blocks.entries()) {
+    const i = block.findIndex(s => s.id === id);
+    if (i >= 0) return { b, i, block, story: block[i] };
+  }
+  return null;
+};
+const letterOf = b => String.fromCharCode(65 + b);
+// A block that starts with the open or the weather starts at 0, as in the newsroom's rundown.
+const pageOf = (b, i) => letterOf(b) + (i + (/^(OPEN|WX)$/i.test(show.blocks[b][0].format.trim()) ? 0 : 1));
+
+function save() {
+  show.saved = Math.max(Date.now(), show.saved + 1);
+  try {
+    localStorage.setItem(KEY + show.id, JSON.stringify(show));
+    localStorage.setItem("lastShow", show.id);
+  } catch { say("This change could NOT be saved in the browser. Use Save a copy now.", true, null, 60000); }
+  totals();
+}
+function readShow(id) {
+  try { return cleanShow(JSON.parse(localStorage.getItem(KEY + id))); } catch { return null; }
+}
+const savedShows = () => Object.keys(localStorage).filter(k => k.startsWith(KEY)).map(k => readShow(k.slice(KEY.length)))
+  .filter(Boolean).sort((a, b) => b.saved - a.saved);
+
+// ---------- Times ----------
+const wordsIn = text => (text.replace(/\[[^\]]*\]|\{[^}]*\}|<[^>]*>/g, " ").match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
+function readRate() {   // the speed set in the prompter
+  try { return +JSON.parse(localStorage.getItem("wordPrompter")).wpm || 130; } catch { return 130; }
+}
+function typedTime(text) {   // "1:30", ":45" or "45"
+  const m = text.trim().match(/^(?:(\d*):)?(\d{1,3})$/);
+  return m ? (+m[1] || 0) * 60 + +m[2] : null;
+}
+const guess = s => Math.round(wordsIn(s.script) / readRate() * 60);
+const secondsOf = s => s.skip ? 0 : typedTime(s.time) ?? guess(s);
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const sum = stories => stories.reduce((n, s) => n + secondsOf(s), 0);
+
+// ---------- Rundown ----------
+const rowOf = id => [...$("rundown").querySelectorAll(".row")].find(r => r.dataset.id === id);
+function fillRow(row, story, b, i) {
+  const seconds = secondsOf(story);
+  row.className = "row" + (story.skip ? " skip" : "") + (story.id === onAir ? " onair" : "");
+  row.setAttribute("aria-current", story.id === selected);
+  row.replaceChildren(make("span", "page", pageOf(b, i)), make("span", story.slug ? "slug" : "slug none", story.slug || "No slug yet"),
+    make("span", "format", story.format), make("span", "talent", story.talent),
+    make("span", typedTime(story.time) === null ? "time guess" : "time", seconds ? clock(seconds) : ""));
+  if (story.notes) row.append(make("span", "note", story.notes));
+}
+function drawRundown(focus) {
+  const cols = make("div", "cols");
+  for (const [text, look] of [["Page"], ["Slug"], ["Format"], ["Talent"], ["Time", "time"]]) cols.append(make("span", look, text));
+  const parts = [cols];
+  show.blocks.forEach((block, b) => {
+    const head = make("div", "block");
+    head.dataset.block = b;
+    head.append(make("b", "", letterOf(b) + " BLOCK"), make("span"));
+    if (!block.length && show.blocks.length > 1) {
+      const gone = make("button", "plain", "Remove block");
+      gone.onclick = () => { show.blocks.splice(b, 1); save(); drawAll(); };
+      head.append(gone);
+    }
+    const add = make("button", "plain", "+ Story");
+    add.setAttribute("aria-label", `Add a story to ${letterOf(b)} block`);
+    add.onclick = () => addStory(b);
+    head.append(add);
+    parts.push(head);
+    block.forEach((story, i) => {
+      const row = make("div");
+      row.tabIndex = 0;
+      row.draggable = true;
+      row.setAttribute("role", "button");
+      row.dataset.id = story.id;
+      fillRow(row, story, b, i);
+      parts.push(row);
+    });
+  });
+  const more = make("button", "", "Add a block");
+  more.id = "addBlock";
+  more.disabled = show.blocks.length >= 26;
+  more.onclick = () => { show.blocks.push([]); addStory(show.blocks.length - 1); };
+  const at = $("rundown").scrollTop;
+  $("rundown").replaceChildren(...parts, more);
+  $("rundown").scrollTop = at;
+  totals();
+  if (focus) rowOf(selected)?.focus();
+}
+function totals() {
+  for (const head of $("rundown").querySelectorAll(".block")) head.children[1].textContent = clock(sum(show.blocks[head.dataset.block] || []));
+  $("status").textContent = `Show time ${clock(sum(allStories()))}`;
+  $("status").title = `Stories without a run time are worked out at ${readRate()} words a minute, the speed set in the prompter.`;
+}
+function addStory(b) {
+  const here = find(selected), story = newStory(), block = show.blocks[b];
+  // After the chosen story. Otherwise at the end of the news, before the teases and the break.
+  let at = block.length;
+  if (here?.b === b) at = here.i + 1;
+  else while (at > 0 && /^(TEASE|TZ|BREAK)/i.test(block[at - 1].slug)) at--;
+  block.splice(at, 0, story);
+  selected = story.id;
+  save();
+  drawAll();
+  rowOf(story.id).scrollIntoView({ block: "center" });
+  $("slug").focus();
+}
+function moveTo(id, b, i) {   // i is the place in that block before the story is taken out
+  const from = find(id);
+  if (!from || !show.blocks[b]) return;
+  from.block.splice(from.i, 1);
+  if (from.b === b && i > from.i) i--;
+  show.blocks[b].splice(i, 0, from.story);
+  save();
+  drawAll(true);
+}
+function nudge(direction) {
+  const here = find(selected);
+  if (!here) return;
+  const { b, i, block } = here;
+  if (direction < 0) { if (i > 0) moveTo(selected, b, i - 1); else if (b > 0) moveTo(selected, b - 1, show.blocks[b - 1].length); }
+  else if (i < block.length - 1) moveTo(selected, b, i + 2);
+  else moveTo(selected, b + 1, 0);
+}
+
+$("rundown").addEventListener("click", e => { const row = e.target.closest(".row"); if (row) select(row.dataset.id); });
+$("rundown").addEventListener("keydown", e => {
+  const row = e.target.closest(".row");
+  if (!row) return;
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(row.dataset.id); $("script").focus(); }
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  const step = e.key === "ArrowUp" ? -1 : 1;
+  if (e.altKey) { select(row.dataset.id); nudge(step); return; }
+  const rows = [...$("rundown").querySelectorAll(".row")], next = rows[rows.indexOf(row) + step];
+  if (next) { select(next.dataset.id); next.focus(); }
+});
+let dragged = "";
+const clearMarks = () => $("rundown").querySelectorAll(".before, .after").forEach(x => x.classList.remove("before", "after"));
+const upperHalf = (e, el) => { const r = el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+$("rundown").addEventListener("dragstart", e => {
+  const row = e.target.closest?.(".row");
+  if (!row) return;
+  dragged = row.dataset.id;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", "");
+});
+$("rundown").addEventListener("dragover", e => {
+  const over = e.target.closest(".row, .block");
+  if (!dragged || !over) return;
+  e.preventDefault();
+  clearMarks();
+  over.classList.add(over.matches(".row") && upperHalf(e, over) ? "before" : "after");
+});
+$("rundown").addEventListener("drop", e => {
+  const over = e.target.closest(".row, .block");
+  if (!dragged || !over) return;
+  e.preventDefault();
+  const to = over.matches(".block") ? { b: +over.dataset.block, i: 0 } : find(over.dataset.id);
+  selected = dragged;
+  dragged = "";
+  moveTo(selected, to.b, to.i + (over.matches(".block") || upperHalf(e, over) ? 0 : 1));
+});
+$("rundown").addEventListener("dragend", () => { dragged = ""; clearMarks(); });
+
+// ---------- The chosen story ----------
+function select(id) {
+  rowOf(selected)?.setAttribute("aria-current", "false");
+  selected = id;
+  rowOf(id)?.setAttribute("aria-current", "true");
+  drawStory();
+}
+function drawStory() {
+  const here = find(selected);
+  $("story").hidden = !here;
+  $("empty").hidden = !!here;
+  if (!here) return;
+  const { b, i, block, story } = here;
+  $("pageTitle").textContent = pageOf(b, i);
+  for (const f of FIELDS) if ($(f).value !== story[f]) $(f).value = story[f];
+  $("skip").setAttribute("aria-pressed", story.skip);
+  $("up").disabled = !b && !i;
+  $("down").disabled = b === show.blocks.length - 1 && i === block.length - 1;
+  checkTime(story);
+  $("talents").replaceChildren(...[...new Set(allStories().map(s => s.talent.trim()).filter(Boolean))].map(t => new Option(t, t)));
+}
+function checkTime(story) {
+  const bad = story.time.trim() && typedTime(story.time) === null;
+  $("time").placeholder = clock(guess(story));
+  $("time").setCustomValidity(bad ? "Use minutes and seconds, such as 1:30" : "");
+  $("time").style.borderColor = bad ? "#ff5a4f" : "";
+}
+function drawAll(focus) { drawRundown(focus); drawStory(); }
+for (const f of FIELDS) $(f).addEventListener("input", () => {
+  const here = find(selected);
+  if (!here) return;
+  here.story[f] = $(f).value;
+  save();
+  checkTime(here.story);
+  if (f === "format" && !here.i) drawRundown();   // may change the page numbers
+  else fillRow(rowOf(selected), here.story, here.b, here.i);
+  $("pageTitle").textContent = pageOf(here.b, here.i);
+});
+$("time").onchange = () => $("time").reportValidity();
+
+function addCue(text, caret) {
+  const box = $("script"), { value, selectionStart: from, selectionEnd: to } = box;
+  const lead = from && value[from - 1] !== "\n" ? "\n" : "", tail = value[to] === "\n" ? "" : "\n";
+  box.focus();
+  // insertText keeps the browser's own undo (Ctrl+Z) working.
+  if (!document.execCommand("insertText", false, lead + text + tail)) {
+    box.setRangeText(lead + text + tail, from, to, "end");
+    box.dispatchEvent(new Event("input"));
+  }
+  const next = from + lead.length + (caret ?? text.length + 1);
+  box.setSelectionRange(next, next);
+}
+for (const cue of CUES) {
+  const button = make("button", "", cue);
+  button.onclick = () => addCue(`{***${cue}***}`);
+  $("cues").append(button);
+}
+const outcue = make("button", "", "OUTCUE");
+outcue.onclick = () => addCue("<OUTCUE: >", 9);
+$("cues").append(outcue);
+$("formats").append(...FORMATS.map(f => new Option(f, f)));
+
+$("up").onclick = () => nudge(-1);
+$("down").onclick = () => nudge(1);
+$("skip").onclick = () => { const { story } = find(selected); story.skip = !story.skip; save(); drawAll(); };
+$("remove").onclick = () => {
+  const { b, i, block, story } = find(selected), from = show.id;
+  block.splice(i, 1);
+  selected = (block[i] || block[i - 1] || allStories()[0])?.id || "";
+  save();
+  drawAll();
+  say(`Deleted ${story.slug || "the story"}`, false, () => {
+    if (show.id !== from) return;
+    if (!show.blocks[b]) show.blocks.push([]);
+    const back = show.blocks[b] || show.blocks.at(-1);
+    back.splice(Math.min(i, back.length), 0, story);
+    selected = story.id;
+    save();
+    drawAll();
+  }, 10000);
+};
+
+// ---------- Prompter: it reads the same saved show, and says which story it is at ----------
+const prompterOpen = () => performance.now() - heardFrom < 2500;
+function markOnAir(id) {
+  rowOf(onAir)?.classList.remove("onair");
+  onAir = id;
+  rowOf(onAir)?.classList.add("onair");
+}
+function connect() {
+  channel?.close();
+  onAir = "";
+  heardFrom = -Infinity;
+  $("cue").disabled = true;
+  channel = new BroadcastChannel(KEY + show.id);
+  channel.onmessage = ({ data }) => {
+    if (typeof data?.at !== "string") return;
+    heardFrom = performance.now();
+    $("cue").disabled = false;
+    if (data.at !== onAir) markOnAir(data.at);
+  };
+}
+setInterval(() => { if (!prompterOpen() && !$("cue").disabled) { $("cue").disabled = true; markOnAir(""); } }, 1000);
+$("cue").onclick = () => {
+  const { story } = find(selected);
+  if (story.skip || !(story.slug.trim() || story.script.trim())) say("This story is skipped or empty, so it isn't in the prompter.");
+  else channel.postMessage({ goTo: selected });
+};
+$("prompter").onclick = () => {
+  if (prompterOpen()) { say("The prompter is already open in another window."); return; }
+  save();
+  if (!open("Prompter.html#show=" + encodeURIComponent(show.id), "prompter-" + show.id, "popup,width=1100,height=700"))
+    say("The browser blocked the prompter window. Allow pop-ups for this page, then try again.", true);
+};
+
+// ---------- Shows and files ----------
+function use(next) {
+  show = next;
+  selected = (allStories().find(s => !s.slug) || allStories()[0])?.id || "";
+  $("name").value = show.name;
+  document.title = show.name + " - Show builder";
+  $("message").hidden = true;
+  connect();
+  drawAll();
+}
+$("name").oninput = () => { show.name = $("name").value.trim() || "Show"; document.title = show.name + " - Show builder"; save(); };
+function drawShows() {
+  $("list").replaceChildren(...savedShows().map(s => {
+    const line = make("div"), when = new Date(s.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    const pick = make("button", "pick", `${s.name}  (${when})`), gone = make("button", "plain", "Delete");
+    pick.onclick = () => { use(s); localStorage.setItem("lastShow", s.id); $("showsDialog").close(); };
+    gone.setAttribute("aria-label", "Delete " + s.name);
+    gone.disabled = s.id === show.id;
+    if (gone.disabled) gone.title = "This show is open";
+    gone.onclick = () => { if (confirm(`Delete "${s.name}" from this laptop? This can't be undone.`)) { localStorage.removeItem(KEY + s.id); drawShows(); } };
+    line.append(pick, gone);
+    return line;
+  }));
+}
+$("shows").onclick = () => { drawShows(); $("showsDialog").showModal(); };
+$("closeShows").onclick = () => $("showsDialog").close();
+$("newShow").onclick = () => { use(newShow()); save(); $("showsDialog").close(); $("name").select(); };
+$("openFile").onclick = () => $("picker").click();
+$("picker").onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  $("showsDialog").close();
+  if (!file) return;
+  try {
+    const next = cleanShow(JSON.parse(await file.text())), seen = new Set();
+    next.id = newId();   // never replaces a show that is already here
+    for (const s of next.blocks.flat()) { if (seen.has(s.id)) s.id = newId(); seen.add(s.id); }
+    use(next);
+    save();
+  } catch (problem) { say(problem instanceof SyntaxError ? "This file is not a saved show." : problem.message, true); }
+};
+$("saveCopy").onclick = () => {
+  const link = make("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(show, null, 1)], { type: "application/json" }));
+  link.download = show.name.replace(/[\\/:*?"<>|]+/g, "-") + ".show.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+};
+// The same show may be open in two windows of this browser. Take the newer one.
+addEventListener("storage", e => {
+  if (e.key !== KEY + show.id || !e.newValue) return;
+  const next = readShow(show.id);
+  if (!next || next.saved <= show.saved) return;
+  show = next;
+  if (document.activeElement !== $("name")) $("name").value = show.name;
+  drawAll();
+});
+
+// ---------- Print ----------
+$("print").onclick = () => $("printDialog").showModal();
+$("closePrint").onclick = () => $("printDialog").close();
+function printOut(parts) { $("printDialog").close(); $("paper").replaceChildren(...parts); print(); }
+$("printRundown").onclick = () => {
+  const table = make("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const title of ["Page", "Slug", "Format", "Talent", "Time", "Notes"]) head.append(make("th", "", title));
+  show.blocks.forEach((block, b) => {
+    const top = body.insertRow(), cell = top.insertCell();
+    top.className = "blockRow";
+    cell.colSpan = 6;
+    cell.textContent = `${letterOf(b)} BLOCK  (${clock(sum(block))})`;
+    block.forEach((s, i) => {
+      if (s.skip) return;
+      const row = body.insertRow(), seconds = secondsOf(s);
+      for (const text of [pageOf(b, i), s.slug, s.format, s.talent, seconds ? clock(seconds) : "", s.notes]) row.insertCell().textContent = text;
+    });
+  });
+  printOut([make("h1", "", `${show.name}  (${clock(sum(allStories()))})`), table]);
+};
+$("printScripts").onclick = () => {
+  const pages = show.blocks.flatMap((block, b) => block.map((s, i) => {
+    if (s.skip || !s.script.trim()) return null;
+    const page = make("section");
+    page.append(make("header", "", [pageOf(b, i), s.slug, s.format, s.talent].filter(Boolean).join("  ·  ")), make("pre", "", s.script));
+    return page;
+  })).filter(Boolean);
+  if (pages.length) printOut(pages); else { $("printDialog").close(); say("No story has a script yet."); }
+};
+
+let messageTimer;
+function say(text, isError, undo, ms) {
+  const [label, button] = $("message").children;
+  label.textContent = text;
+  button.hidden = !undo;
+  button.onclick = () => { $("message").hidden = true; undo(); };
+  $("message").classList.toggle("error", !!isError);
+  $("message").hidden = false;
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => { $("message").hidden = true; }, ms || (isError ? 9000 : 4000));
+}
+
+const last = readShow(localStorage.getItem("lastShow")) || savedShows()[0];
+use(last || newShow());
+if (!last) save();
+if (location.protocol === "https:") navigator.serviceWorker?.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>

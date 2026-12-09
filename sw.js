@@ -1,6 +1,6 @@
 // Keeps a copy of the prompter so it opens without internet. Uses the newest version whenever it can be reached.
 const CACHE = "word-prompter";
-const FILES = ["./", "index.html", "Prompter.html", "WordPrompter.zip", "Sample%20Script.docx", "Sample%20Newscast.docx"];
+const FILES = ["./", "index.html", "Prompter.html", "Show.html", "WordPrompter.zip", "Sample%20Script.docx", "Sample%20Newscast.docx"];
 
 self.addEventListener("install", e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));
