@@ -181,7 +181,7 @@
 <dialog id="shareDialog" aria-labelledby="shareTitle">
   <h2 id="shareTitle">Work on a show together</h2>
   <form id="signIn">
-    <p>Sign in with the account the show's owner made for you.</p>
+    <p>Sign in with the account that was made for you. Then you can open and edit every shared show.</p>
     <label>Email <input id="email" type="email" autocomplete="username" required></label>
     <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
     <div class="buttons"><button class="primary">Sign in</button></div>
@@ -189,15 +189,11 @@
   <div id="signedIn">
     <p id="account"></p>
     <div id="joinList"></div>
-    <div id="notShared"><h3>Or share your own</h3><p id="ownShow"></p><button id="shareThis">Share this show</button></div>
+    <div id="notShared"><h3>Or share the one you have open</h3><p id="ownShow"></p><button id="shareThis">Share this show</button></div>
     <div id="isShared">
-      <h3>People on this show</h3>
+      <p>Everyone with an account can open and edit this show. They will find it under Shows.</p>
+      <h3>Here now</h3>
       <div id="peopleList"></div>
-      <form id="addPerson" class="person">
-        <input id="newEmail" type="email" placeholder="Email of their account" aria-label="Email of the person to add" required>
-        <select id="newRole" aria-label="What they can do"><option value="editor">Can edit</option><option value="viewer">Can view</option><option value="owner">Owner</option></select>
-        <button>Add</button>
-      </form>
       <button id="deleteShared" class="plain">Delete this show for everyone</button>
     </div>
     <div class="buttons"><button id="signOut" title="Signs out and removes the shared shows from this laptop. They stay online.">Sign out and clear this laptop</button></div>
@@ -723,7 +719,7 @@ function drawShows() {
 }
 $("shows").onclick = () => { drawShows(); $("showsDialog").showModal(); };
 $("closeShows").onclick = () => $("showsDialog").close();
-$("newShow").onclick = () => { use(newShow()); save(); $("showsDialog").close(); $("name").select(); };
+$("newShow").onclick = () => { use(newShow()); save(); $("showsDialog").close(); $("name").select(); shareNew(); };
 $("openFile").onclick = () => $("picker").click();
 $("picker").onchange = e => {
   const file = e.target.files[0];
@@ -746,6 +742,7 @@ async function openCopy(file) {
     use(next);
     say(`Opened "${show.name}". Your other shows are still under Shows.`);
     save();
+    shareNew();
   } catch (problem) { say(problem instanceof SyntaxError ? "This file is not a saved show." : problem.message, true); }
 }
 $("saveCopy").onclick = () => {
@@ -909,7 +906,7 @@ async function syncNow() {
     const reply = await call("sync_show", { p_show: id, p_since: cloud.seq, p_at: selected, p_changes: changes });
     if (cloud !== mine || show.id !== id) return;
     absorb(reply);
-    setNet(viewing() ? "Shared (view only)" : changesIn(show, cloud) ? "Sending..." : "Shared", false);
+    setNet(changesIn(show, cloud) ? "Sending..." : "Shared", false);
     drawPeople();
   } catch (problem) {
     if (cloud !== mine) return;
@@ -952,7 +949,7 @@ function openCloud() {
 addEventListener("storage", e => {
   if (e.key === CLOUD + show.id && !leading) {
     cloud = readJson(e.key);
-    setNet(cloud ? viewing() ? "Shared (view only)" : "Shared" : "Not shared", false);
+    setNet(cloud ? "Shared" : "Not shared", false);
     totals();
   }
 });
@@ -962,11 +959,10 @@ function drawPeople() {
   const others = people.filter(p => p.here && !p.me);
   for (const tag of $("rundown").querySelectorAll(".who")) tag.remove();
   for (const p of others) rowOf(p.at)?.querySelector(".slug")?.append(make("span", "who", nameOf(p.email)));
-  const here = others.filter(p => p.at && p.at === selected && p.role !== "viewer").map(p => nameOf(p.email));
+  const here = others.filter(p => p.at && p.at === selected).map(p => nameOf(p.email));
   $("alsoHere").hidden = !here.length;
   $("alsoHere").textContent = `${here.join(" and ")} ${here.length === 1 ? "is" : "are"} in this story too.`;
 }
-const ROLES = { owner: "Owner", editor: "Can edit", viewer: "Can view" };
 function drawShare() {
   const me = session();
   $("signIn").hidden = !!me;
@@ -977,31 +973,14 @@ function drawShare() {
   $("joinList").hidden = !!cloud;
   $("ownShow").textContent = `"${show.name}" is only on this laptop.`;
   $("isShared").hidden = !cloud;
-  const owner = cloud?.role === "owner";
-  $("addPerson").hidden = $("deleteShared").hidden = !owner;
-  $("peopleList").replaceChildren(...people.map(p => {
-    const line = make("div", "person");
-    line.append(make("span", "", p.email + (p.me ? " (you)" : p.here ? " (here now)" : "")));
-    if (!owner) { line.append(ROLES[p.role]); return line; }
-    const pick = make("select"), gone = make("button", "plain", "Remove");
-    pick.append(...Object.entries(ROLES).map(([value, text]) => new Option(text, value, false, value === p.role)));
-    pick.setAttribute("aria-label", "What " + p.email + " can do");
-    pick.onchange = () => attempt(() => setPerson(p.email, pick.value));
-    gone.setAttribute("aria-label", "Remove " + p.email);
-    gone.onclick = () => { if (confirm(`Remove ${p.email} from this show?`)) attempt(() => setPerson(p.email, null)); };
-    line.append(pick, gone);
-    return line;
-  }));
+  $("deleteShared").hidden = cloud?.role !== "owner";
+  $("peopleList").replaceChildren(...people.filter(p => p.here).map(p => make("div", "person", p.email + (p.me ? " (you)" : ""))));
 }
 async function attempt(work) {
   $("shareError").textContent = "";
   try { await work(); }
   catch (problem) { $("shareError").textContent = problem.status ? problem.message : "The internet can't be reached. Try again."; }
   drawShare();
-}
-async function setPerson(email, role) {
-  await call("set_person", { p_show: show.id, p_email: email, p_role: role });
-  await caughtUp();
 }
 async function caughtUp() {   // waits for one full exchange that starts now
   while (syncing) await new Promise(done => setTimeout(done, 100));
@@ -1017,7 +996,7 @@ $("signIn").onsubmit = e => {
     if (cloud) await caughtUp(); else drawShared($("joinList"));
   });
 };
-$("shareThis").onclick = () => attempt(async () => {
+async function shareShow() {
   const { id } = show, info = infoOf(show);
   for (const s of allStories()) if (!/^[a-z0-9]{8,40}$/.test(s.id)) { if (selected === s.id) selected = ""; s.id = newId(); }   // from a file changed by hand
   if (show.live && !find(show.live.at)) show.live = info.live = null;
@@ -1031,8 +1010,10 @@ $("shareThis").onclick = () => attempt(async () => {
   openCloud();
   await new Promise(done => setTimeout(done, 200));
   await caughtUp();
-});
-$("addPerson").onsubmit = e => { e.preventDefault(); attempt(async () => { await setPerson($("newEmail").value, $("newRole").value); $("newEmail").value = ""; }); };
+}
+$("shareThis").onclick = () => attempt(shareShow);
+// When signed in, a new show goes online by itself.
+const shareNew = () => { if (session()) shareShow().catch(() => say("This show is only on this laptop for now. Click Not shared to try again.", true)); };
 function forget(id) {   // takes a shared show off this laptop
   localStorage.removeItem(KEY + id);
   localStorage.removeItem(CLOUD + id);
@@ -1061,13 +1042,13 @@ $("signOut").onclick = () => attempt(async () => {
   leave(shared.map(s => s.id));
 });
 async function drawShared(box) {
-  if (!session()) { box.replaceChildren(make("p", "", "To open a show someone shared with you, close this and click Not shared at the top.")); return; }
-  box.replaceChildren(make("h3", "", "Shared with you"), make("p", "", "Looking..."));
+  if (!session()) { box.replaceChildren(make("p", "", "To open the shared shows, close this, click the button at the top right and sign in.")); return; }
+  box.replaceChildren(make("h3", "", "Shared shows"), make("p", "", "Looking..."));
   let list;
   try { list = await call("list_shows"); } catch { box.lastChild.textContent = "The shared shows can't be reached right now. The ones you opened before are below."; return; }
   if (!list.length) { box.lastChild.textContent = "None yet."; return; }
   box.replaceChildren(box.firstChild, ...list.map(s => {
-    const line = make("div"), pick = make("button", "pick", `${s.name}  (${ROLES[s.role]})`), open = make("button", "primary", "Open");
+    const line = make("div"), pick = make("button", "pick", s.name), open = make("button", "primary", "Open");
     pick.onclick = () => {
       $("showsDialog").close();
       $("shareDialog").close();

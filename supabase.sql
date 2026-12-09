@@ -9,11 +9,11 @@ create table public.shows (
   info_seq bigint not null default 1,
   seq bigint not null default 1          -- goes up by one with every change to the show
 );
-create table public.members (
+create table public.members (           -- who has opened each show, and who shared it (owner)
   show_id text not null references public.shows on delete cascade,
   user_id uuid not null references auth.users on delete cascade,
   email text not null,
-  role text not null check (role in ('owner', 'editor', 'viewer')),
+  role text not null check (role in ('owner', 'editor')),
   at_story text not null default '' check (length(at_story) <= 40),
   seen timestamptz,
   primary key (show_id, user_id)
@@ -36,30 +36,41 @@ alter table public.members enable row level security;
 alter table public.stories enable row level security;
 revoke all on public.shows, public.members, public.stories from public, anon, authenticated;
 
+-- Having an account is the only gate: everyone signed in can open and edit every show. Only whoever shared a show can delete it.
+-- Accounts are made by hand in Supabase (sign-up is off). A deleted or banned account is refused at once, even if its sign-in has not run out.
+create function private.need_account() returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from auth.users where id = auth.uid() and (banned_until is null or banned_until < now())) then
+    raise exception 'This account can no longer be used.' using errcode = '42501';
+  end if;
+end $$;
+
 create function private.need_role(p_show text, p_roles text[]) returns text
 language plpgsql stable security definer set search_path = '' as $$
-declare r text;
+declare r text := 'editor';
 begin
-  select role into r from public.members where show_id = p_show and user_id = auth.uid();
-  if r is null then raise exception 'You do not have access to this show.' using errcode = '42501'; end if;
-  if not r = any (p_roles) then raise exception 'Your access to this show does not allow that.' using errcode = '42501'; end if;
+  perform private.need_account();
+  if not exists (select 1 from public.shows where id = p_show) then raise exception 'This show was deleted.' using errcode = '42501'; end if;
+  if exists (select 1 from public.members where show_id = p_show and user_id = auth.uid() and role = 'owner') then r := 'owner'; end if;
+  if not r = any (p_roles) then raise exception 'Only the person who shared this show can do that.' using errcode = '42501'; end if;
   return r;
 end $$;
 
 create function public.list_shows() returns jsonb
-language sql stable security definer set search_path = '' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.info ->> 'name', 'role', m.role) order by s.info ->> 'name'), '[]')
-  from public.members m join public.shows s on s.id = m.show_id where m.user_id = auth.uid();
-$$;
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  return (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', info ->> 'name') order by info ->> 'name'), '[]') from public.shows);
+end $$;
 
 create function public.create_show(p_show text, p_info jsonb) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null then raise exception 'Sign in first.' using errcode = '42501'; end if;
+  perform private.need_account();
   insert into public.shows (id, info) values (p_show, p_info);
   insert into public.members (show_id, user_id, email, role)
     select p_show, u.id, u.email, 'owner' from auth.users u where u.id = auth.uid();
-  if not found then raise exception 'Sign in first.' using errcode = '42501'; end if;
 end $$;
 
 create function public.delete_show(p_show text) returns void
@@ -69,40 +80,19 @@ begin
   delete from public.shows where id = p_show;
 end $$;
 
--- Adds someone who already has an account, changes what they can do, or (with no role) removes them.
-create function public.set_person(p_show text, p_email text, p_role text) returns void
-language plpgsql security definer set search_path = '' as $$
-declare who uuid;
-begin
-  perform private.need_role(p_show, '{owner}');
-  perform 1 from public.shows where id = p_show for update;
-  select id into who from auth.users where lower(email) = lower(trim(p_email));
-  if who is null then raise exception 'There is no account with that email.'; end if;
-  if p_role is null then
-    delete from public.members where show_id = p_show and user_id = who;
-  else
-    insert into public.members (show_id, user_id, email, role) values (p_show, who, lower(trim(p_email)), p_role)
-      on conflict (show_id, user_id) do update set role = excluded.role;
-  end if;
-  if not exists (select 1 from public.members where show_id = p_show and role = 'owner') then
-    raise exception 'A show needs at least one owner.';
-  end if;
-end $$;
-
 -- Sends this laptop's changes and returns everyone else's since p_since.
 -- A change is taken only if it was made to the newest version ("base"). Otherwise it is refused, and the page
 -- puts the two versions together and sends it again. So nobody's work is overwritten without being seen.
 create function public.sync_show(p_show text, p_since bigint, p_at text default '', p_changes jsonb default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
-  my_role text := private.need_role(p_show, '{owner,editor,viewer}');
+  my_role text := private.need_role(p_show, '{owner,editor}');
   s public.shows;
   c jsonb;
   had bigint;
   refused jsonb := '[]';
 begin
   if p_changes is not null then
-    perform private.need_role(p_show, '{owner,editor}');
     if jsonb_array_length(coalesce(p_changes -> 'stories', '[]')) > 500 then raise exception 'Too many changes at once.'; end if;
     select * into s from public.shows where id = p_show for update;   -- one laptop at a time
     if p_changes ? 'info' then
@@ -124,9 +114,10 @@ begin
     if (select count(*) from public.stories where show_id = p_show) > 2000 then raise exception 'This show has too many stories.'; end if;
     update public.shows set seq = s.seq where id = p_show;
   end if;
-  update public.members set at_story = left(coalesce(p_at, ''), 40), seen = now()
-    where show_id = p_show and user_id = auth.uid()
-    and (at_story <> left(coalesce(p_at, ''), 40) or seen is null or seen < now() - interval '5 seconds');
+  insert into public.members as m (show_id, user_id, email, role, at_story, seen)
+    select p_show, u.id, u.email, 'editor', left(coalesce(p_at, ''), 40), now() from auth.users u where u.id = auth.uid()
+    on conflict (show_id, user_id) do update set at_story = excluded.at_story, seen = excluded.seen
+    where m.at_story <> excluded.at_story or m.seen is null or m.seen < now() - interval '5 seconds';
   select * into s from public.shows where id = p_show;
   return jsonb_build_object(
     'role', my_role, 'seq', s.seq, 'refused', refused,
@@ -141,6 +132,6 @@ end $$;
 revoke all on schema private from public, anon, authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
 revoke all on function public.list_shows(), public.create_show(text, jsonb), public.delete_show(text),
-  public.set_person(text, text, text), public.sync_show(text, bigint, text, jsonb) from public, anon;
+  public.sync_show(text, bigint, text, jsonb) from public, anon;
 grant execute on function public.list_shows(), public.create_show(text, jsonb), public.delete_show(text),
-  public.set_person(text, text, text), public.sync_show(text, bigint, text, jsonb) to authenticated;
+  public.sync_show(text, bigint, text, jsonb) to authenticated;
