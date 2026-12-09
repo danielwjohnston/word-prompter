@@ -90,9 +90,9 @@
   #share.bad { background: #6b4300; border-color: #c98a1d; }
   .who { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: #5b3d8f; color: #fff; font-size: 12px; font-weight: 400; }
   #alsoHere { background: #4a3273; border-radius: 6px; padding: 6px 12px; }
-  #shareDialog label { display: block; margin-bottom: 10px; color: var(--dim); font-size: 13px; }
-  #shareDialog label input { display: block; margin-top: 3px; color: var(--text); font-size: 15px; }
-  #shareDialog h3 { margin: 18px 0 8px; font-size: 15px; }
+  #shareDialog label, #saveDialog label { display: block; margin-bottom: 10px; color: var(--dim); font-size: 13px; }
+  #shareDialog label input, #saveDialog label input { display: block; margin-top: 3px; color: var(--text); font-size: 15px; }
+  #shareDialog h3, #saveDialog h3 { margin: 18px 0 8px; font-size: 15px; }
   .person { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .person span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .person input { flex: 1; min-width: 0; }
@@ -136,8 +136,8 @@
   <button id="shows">Shows...</button>
   <span id="status"></span>
   <button id="share">Not shared</button>
-  <button id="saveCopy" title="Saves the show as a file you can keep, or carry to another laptop">Save show</button>
-  <button id="openFile" title="Opens show files made with Save show. You can choose several, or drop them on this page.">Open a saved show...</button>
+  <button id="saveCopy" title="Save a Word Prompter backup or send a rundown to WinPlus-IP">Save show...</button>
+  <button id="openFile" title="Opens Word Prompter JSON backups. You can choose several, or drop them on this page.">Open a saved show...</button>
   <button id="print">Print...</button>
   <button id="prompter" class="primary">Open prompter</button>
 </header>
@@ -187,7 +187,7 @@
   <p id="dayNote" role="status"></p>
   <h3>On this laptop</h3>
   <div id="list"></div>
-  <p>Use Save show for a backup file, and Open a saved show to bring one back.</p>
+  <p>Use Save show... for a backup file, and Open a saved show... to bring one back.</p>
   <div class="buttons"><button id="newShow" class="primary">New show</button><button id="closeShows" class="last">Close</button></div>
 </dialog>
 <dialog id="shareDialog" aria-labelledby="shareTitle">
@@ -206,7 +206,7 @@
     <div id="notShared"><h3>Or share the one you have open</h3><p id="ownShow"></p><button id="shareThis">Share this show</button></div>
     <div id="isShared">
       <p id="whoCan"></p>
-      <div class="person"><input id="linkBox" readonly aria-label="Link to this show"><button id="copyLink">Copy link</button></div>
+      <div class="person"><input id="linkBox" readonly aria-label="Link to this show"><button id="copyLink">Copy link</button><button id="resetLink" class="plain" hidden>New link</button></div>
       <h3>Here now</h3>
       <div id="peopleList"></div>
       <button id="deleteShared" class="plain">Delete this show for everyone</button>
@@ -233,6 +233,25 @@
   </div>
   <p id="shareError" role="alert"></p>
   <div class="buttons"><button id="closeShare" class="last">Close</button></div>
+</dialog>
+<dialog id="saveDialog" aria-labelledby="saveTitle">
+  <h2 id="saveTitle">Save show</h2>
+  <p>Choose JSON to reopen the show in Word Prompter. In WinPlus-IP, use File → Open with an AWP or XML rundown.</p>
+  <div class="buttons">
+    <button id="saveJson" class="primary">Word Prompter (.json)</button>
+    <button id="saveAwp">WinPlus-IP (.awp)</button>
+    <button id="saveXml">WinPlus-IP (.xml)</button>
+  </div>
+  <h3>WinPlus-IP Shared Directory</h3>
+  <p>Keep this show open to send edits to the folder your newsroom watches.</p>
+  <label>Air date <input id="directoryDate" type="date" required></label>
+  <p id="directoryStatus" role="status"></p>
+  <div class="buttons">
+    <button id="startDirectory">Choose folder and start updates...</button>
+    <button id="retryDirectory" hidden>Retry update</button>
+    <button id="stopDirectory" hidden>Stop updates</button>
+    <button id="closeSave" class="last">Close</button>
+  </div>
 </dialog>
 <dialog id="printDialog" aria-labelledby="printTitle">
   <h2 id="printTitle">Print</h2>
@@ -323,6 +342,7 @@ function save() {
     localStorage.setItem("lastShow", show.id);
   } catch { say("This change could NOT be saved in the browser. Use Save show now.", true, null, 60000); }
   totals();
+  queueDirectoryUpdate();
 }
 function readShow(id) {
   try { return cleanShow(JSON.parse(localStorage.getItem(KEY + id))); } catch { return null; }
@@ -331,7 +351,8 @@ const savedShows = () => Object.keys(localStorage).filter(k => k.startsWith(KEY)
   .filter(Boolean).sort((a, b) => b.saved - a.saved);
 
 // ---------- Times ----------
-const wordsIn = text => (text.replace(/\[[^\]]*\]|\{[^}]*\}|<[^>]*>/g, " ").match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
+const CUE = /\[[^[\]]*\]|\{[^{}]*\}|<(?![ \t]*[=+-]?\d)[^<>]*>/g;
+const wordsIn = text => (text.replace(CUE, " ").match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
 function readRate() {   // the speed set in the prompter
   try { return +JSON.parse(localStorage.getItem("wordPrompter")).wpm || 130; } catch { return 130; }
 }
@@ -721,6 +742,7 @@ $("prompter").onclick = () => {
 
 // ---------- Shows and files ----------
 function use(next) {
+  if (directorySync && directorySync.showId !== next.id) stopDirectoryUpdates();
   show = next;
   lastOrder = allStories().map(s => s.id);
   selected = (allStories().find(s => !s.slug) || allStories()[0])?.id || "";
@@ -730,6 +752,7 @@ function use(next) {
   connect();
   openCloud();
   drawAll();
+  queueDirectoryUpdate();
 }
 $("name").oninput = () => { show.name = $("name").value.trim() || "Show"; document.title = show.name + " - Show builder"; save(); };
 function drawShows() {
@@ -791,13 +814,350 @@ async function openCopy(file) {
     return true;
   } catch (problem) { say(problem instanceof SyntaxError ? "This file is not a saved show." : problem.message, true); }
 }
+function winPlusBlocks(story) {
+  const blocks = [];
+  // WinPlus stops at a line break inside Text. Each cue or line of copy needs its own block.
+  const add = (type, value) => {
+    for (const line of value.split(/\r\n|[\r\n\u0085\u2028\u2029]/)) {
+      const text = line.trim();
+      if (text) blocks.push({ type, text });
+    }
+  };
+  const script = story.script || "";
+  if (story.talent && script.trim()) add(2, story.talent);
+
+  // Match over the entire script so a package can span paragraphs. Leave comparisons like 5 < 10 alone.
+  let from = 0;
+  for (const match of script.matchAll(CUE)) {
+    const token = match[0], mark = token[0];
+    let cue = token.slice(1, -1).trim();
+    if (mark === "{") cue = cue.replace(/^\*+|\*+$/g, "").trim();
+    if (!cue) continue;
+    let type = 4;
+    if (mark === "<") type = 5;
+    if (mark === "{") {
+      if (/^(?:TAKE\s+)?(?:SOT|PKG|PACKAGE)\b/i.test(cue)) type = 5;
+      else if (!CUES.includes(cue.toUpperCase()) && !/^(?:TAKE|WIPE|CAM(?:ERA)?|VO|BACK ON CAM)\b/i.test(cue)) type = 2;
+    }
+    add(3, script.slice(from, match.index));
+    add(type, cue);
+    from = match.index + token.length;
+  }
+  add(3, script.slice(from));
+  return blocks;
+}
+
+function winPlusGuid() {
+  // getRandomValues also works when a newsroom serves the builder over local HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function winPlusXml(show) {
+  // Replace characters XML 1.0 cannot represent, including isolated UTF-16 surrogates.
+  const escape = text => text.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "\ufffd")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const oneLine = text => text.replace(/[\r\n\u0085\u2028\u2029]+/g, " ").trim();
+  const fragment = text => `<Fragments><InlineFragmentPod xsi:type="TextFragmentPod"><Text>${escape(text)}</Text></InlineFragmentPod></Fragments>`;
+  const typeId = n => `<Type><Id><Id>${n}</Id></Id></Type>`;
+  const presenter = "<Presenter><Id><Id>{Default}</Id></Id></Presenter>";
+  const stories = [];
+  for (const story of show.blocks.flat()) {
+    const slug = oneLine(story?.slug || "");
+    if (!slug && !story?.script?.trim()) continue;
+    const number = stories.length + 1;
+    const blocks = winPlusBlocks(story).map(({ type, text }) =>
+      `<BodyBlockPod xsi:type="TextBodyBlockPod">${typeId(type)}${fragment(text)}</BodyBlockPod>`);
+    stories.push(`    <StoryPod>
+      <Id><Id>${winPlusGuid()}</Id></Id>
+      <Cloaked>false</Cloaked>
+      <Dropped>${story.skip === true}</Dropped>
+      <Number>${number}</Number>
+      <StoryLifetimeStatus>Initialised</StoryLifetimeStatus>
+      <Slugline>${fragment(`[${number}]${slug || "(no slug)"}`)}${typeId(1)}</Slugline>
+      ${presenter}
+      <Blocks>${blocks.join("\n")}</Blocks>
+    </StoryPod>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<FullRunorderPod xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Name>${escape(oneLine(show.name || "Show"))}</Name>
+  <Source>Manual</Source>
+  <LifetimeStatus>Initialised</LifetimeStatus>
+  <NextStoryNumber>500</NextStoryNumber>
+  ${presenter}
+  <Stories>
+${stories.join("\n")}
+  </Stories>
+</FullRunorderPod>
+`;
+}
+
 $("saveCopy").onclick = () => {
+  if (!directorySync) $("directoryDate").value = new Date(dayIn(show.name) || Date.now()).toLocaleDateString("en-CA");
+  drawDirectoryStatus();
+  $("saveDialog").showModal();
+};
+$("closeSave").onclick = () => $("saveDialog").close();
+function downloadShow(contents, mime, suffix) {
   const link = make("a");
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(show, null, 1)], { type: "application/json" }));
-  link.download = show.name.replace(/[\\/:*?"<>|]+/g, "-") + ".show.json";
+  link.href = URL.createObjectURL(new Blob([contents], { type: mime }));
+  link.download = show.name.replace(/[\\/:*?"<>|]+/g, "-") + suffix;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  $("saveDialog").close();
+}
+$("saveJson").onclick = () => downloadShow(JSON.stringify(show, null, 1), "application/json", ".show.json");
+for (const [button, extension] of [["saveAwp", ".awp"], ["saveXml", ".xml"]]) {
+  $(button).onclick = () => downloadShow(winPlusXml(show), "application/xml;charset=utf-8", extension);
+}
+
+// WinPlus-IP discovers the .DAT index and reads the extensionless files it lists.
+const directoryField = value => String(value ?? "").replace(/[\t\r\n\u2028\u2029]+/g, " ").trim();
+async function directoryHash(text) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function directoryTimes(day, onAir, offAir) {
+  const date = new Date(day + "T00:00:00Z");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day)
+    throw new Error("Choose a valid air date for the rundown.");
+  // UTC arithmetic keeps the entered wall-clock times intact across a daylight-saving change.
+  function seconds(time) {
+    const [h, m, s = 0] = time.split(":").map(Number);
+    return 3600 * h + 60 * m + s;
+  }
+  function format(offset) {
+    const d = new Date(date.getTime() + offset * 1000), h = d.getUTCHours();
+    const mm = String(d.getUTCMinutes()).padStart(2, "0"), ss = String(d.getUTCSeconds()).padStart(2, "0");
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()} ${h % 12 || 12}:${mm}:${ss} ${h < 12 ? "AM" : "PM"}`;
+  }
+  const start = seconds(onAir || "00:00"), end = offAir ? seconds(offAir) : start;
+  return [format(start), format(end + (onAir && offAir && end <= start ? 86400 : 0))];
+}
+
+function directoryScript(blocks) {
+  const lines = blocks.flatMap(({ type, text }) => String(text).split(/\r\n|[\r\n\u2028\u2029]/).map(line => {
+    if (+type === 5) return "<" + line.replace(/[<>]/g, "") + ">";
+    if (+type === 2 || +type === 4) return "[" + line.replace(/[\[\]]/g, "") + "]";
+    return line;
+  }));
+  return lines.length ? lines.join("\r\n") + "\r\n" : "";
+}
+
+async function existingDirectoryEntry(parent, name, kind = "file") {
+  try { return kind === "file" ? await parent.getFileHandle(name) : await parent.getDirectoryHandle(name); }
+  catch (e) { if (e.name === "NotFoundError") return null; throw e; }
+}
+async function readDirectoryText(handle) {
+  return handle ? (await handle.getFile()).text() : null;
+}
+async function writeDirectoryText(parent, name, text) {
+  const handle = await parent.getFileHandle(name, { create: true }), stream = await handle.createWritable();
+  try { await stream.write(text); await stream.close(); }
+  catch (e) { await stream.abort().catch(() => {}); throw e; }
+  return handle;
+}
+// A native rename can publish a new index in one operation. Browsers without it
+// commit the complete contents on close; the new filename may briefly be empty.
+async function writeDirectoryIndex(root, name, text, first) {
+  if (first && typeof FileSystemFileHandle !== "undefined" && typeof FileSystemFileHandle.prototype.move === "function") {
+    const temp = ".word-prompter-" + winPlusGuid() + ".tmp";
+    try {
+      const handle = await writeDirectoryText(root, temp, text);
+      try { await handle.move(name); return; }
+      catch (e) { if (e.name !== "NotSupportedError" && e.name !== "InvalidModificationError" && e.name !== "TypeError") throw e; }
+    } finally { await root.removeEntry(temp).catch(() => {}); }
+  }
+  await writeDirectoryText(root, name, text);
+}
+
+async function publishSharedDirectory(root, show, airDate) {
+  const base = "WP" + (await directoryHash(show.id)).slice(0, 16), indexName = base + ".DAT";
+  const times = directoryTimes(airDate, show.onAir, show.offAir);
+  const entries = await Promise.all(show.stories.map(async story => {
+    const body = directoryScript(story.blocks);
+    const [idHash, hash] = await Promise.all([directoryHash(story.id), directoryHash(body)]);
+    return { id: "S" + idHash.slice(0, 16), source: story.id, page: directoryField(story.page),
+      slug: directoryField(story.slug), body, hash };
+  }));
+  if (new Set(entries.map(e => e.id)).size !== entries.length) throw new Error("Two stories have the same ID. Reopen a JSON backup before syncing.");
+
+  async function publish() {
+    const marker = ".word-prompter.json";
+    const indexText = await readDirectoryText(await existingDirectoryEntry(root, indexName));
+    const indexHash = indexText === null ? null : await directoryHash(indexText);
+    let folder = await existingDirectoryEntry(root, base, "directory");
+    const markerText = folder && await readDirectoryText(await existingDirectoryEntry(folder, marker));
+    let state;
+    if (markerText) {
+      state = JSON.parse(markerText);
+      if (state.version !== 1 || state.show !== show.id || !state.stories || typeof state.stories !== "object")
+        throw new Error("Another rundown owns this directory. Choose another folder.");
+      if (indexText && indexHash !== state.index && indexHash !== state.previous)
+        throw new Error("The .DAT index was edited outside Word Prompter. Choose another folder to publish a separate copy.");
+    } else {
+      if (indexText !== null) throw new Error("A .DAT file already uses this name. Choose another folder.");
+      if (folder) for await (const name of folder.keys()) {
+        if (name !== marker) throw new Error("This rundown folder already contains other files. Choose another folder.");
+      }
+      folder ??= await root.getDirectoryHandle(base, { create: true });
+      state = { version: 1, show: show.id, index: null, previous: null, stories: {} };
+    }
+
+    const recover = state.index !== indexHash;
+    const listed = new Map();
+    for (const row of (indexText || "").split(/\r?\n/).slice(1)) {
+      const [id, , revision] = row.split("\t");
+      if (id) listed.set(id, Number(revision));
+    }
+    const files = new Set();
+    for await (const name of folder.keys()) files.add(name.toLowerCase());
+    const changed = [];
+    const lines = [[directoryField(show.name), ...times].join("\t")];
+    for (const entry of entries) {
+      const prior = state.stories[entry.id];
+      const exists = files.has(entry.id.toLowerCase());
+      if (prior && prior.source !== entry.source) throw new Error("Two story IDs resolve to the same file.");
+      if (!prior && exists)
+        throw new Error("A story file already uses this name. Choose another folder.");
+      const restore = prior && !exists && listed.get(entry.id) === prior.revision;
+      const revision = prior ? prior.revision + (prior.hash !== entry.hash || restore ? 1 : 0) : 0;
+      state.stories[entry.id] = { source: entry.source, hash: entry.hash, revision };
+      lines.push([entry.id, entry.page, revision, entry.slug].join("\t"));
+      if (!exists || !prior || prior.hash !== entry.hash || recover || !listed.has(entry.id)) changed.push(entry);
+    }
+    const index = lines.join("\r\n") + "\r\n";
+    // Save intended revisions first. If a write fails, retry with the same revision and finish the index last.
+    const nextHash = await directoryHash(index);
+    if (state.index !== nextHash) {
+      state.previous = indexHash;
+      state.index = nextHash;
+      await writeDirectoryText(folder, marker, JSON.stringify(state));
+    }
+    let wrote = false;
+    for (const entry of changed) {
+      if (recover && await readDirectoryText(await existingDirectoryEntry(folder, entry.id)) === entry.body) continue;
+      await writeDirectoryText(folder, entry.id, entry.body);
+      wrote = true;
+    }
+    if (index !== indexText) {
+      await writeDirectoryIndex(root, indexName, index, indexText === null);
+      wrote = true;
+    }
+    return { indexName, changed: wrote };
+  }
+  // Visitors to the same show in two tabs share a lock while advancing file revisions.
+  return navigator.locks ? navigator.locks.request("wpip:" + base, publish) : publish();
+}
+
+// The directory handle belongs to this open show. Only one publish runs at a time.
+let directorySync = null;
+function directorySnapshot() {
+  const stories = [];
+  show.blocks.forEach((block, b) => block.forEach((story, i) => {
+    if (!story.skip && (story.slug.trim() || story.script.trim())) {
+      stories.push({ id: story.id, page: pageOf(b, i), slug: story.slug.trim() || "(no slug)", blocks: winPlusBlocks(story) });
+    }
+  }));
+  return { id: show.id, name: show.name, onAir: show.onAir, offAir: show.offAir, stories };
+}
+function drawDirectoryStatus() {
+  const sync = directorySync, supported = typeof window.showDirectoryPicker === "function";
+  $("directoryDate").disabled = !!sync;
+  $("startDirectory").hidden = !!sync;
+  $("startDirectory").disabled = !supported;
+  $("stopDirectory").hidden = !sync;
+  $("retryDirectory").hidden = !sync?.error;
+  $("directoryStatus").textContent = sync?.status || (supported ? "" : "Open the show builder in Edge or Chrome on HTTPS, localhost, or as a local file to choose a folder.");
+  $("saveCopy").textContent = sync ? (sync.error ? "Save show... (updates paused)" : "Save show... (updates on)") : "Save show...";
+}
+function queueDirectoryUpdate(immediate = false) {
+  const sync = directorySync;
+  if (!sync || sync.showId !== show.id) return;
+  sync.dirty = true;
+  sync.due = immediate || document.hidden ? 0 : Date.now() + 350;
+  if (sync.busy || sync.error) return;
+  if (immediate || document.hidden) {
+    clearTimeout(sync.timer);
+    sync.timer = 0;
+    flushDirectoryUpdates(sync);
+  } else if (!sync.timer) {
+    sync.timer = setTimeout(() => { sync.timer = 0; flushDirectoryUpdates(sync); }, 350);
+  }
+}
+function tickDirectoryUpdates() {
+  const sync = directorySync;
+  if (!sync || !sync.dirty || sync.busy || sync.error || Date.now() < sync.due) return;
+  clearTimeout(sync.timer);
+  sync.timer = 0;
+  flushDirectoryUpdates(sync);
+}
+async function flushDirectoryUpdates(sync) {
+  if (sync.busy || sync.error) return;
+  clearTimeout(sync.timer);
+  sync.timer = 0;
+  sync.busy = true;
+  try {
+    while (sync.dirty) {
+      const snapshot = sync.finalSnapshot || directorySnapshot();
+      sync.name = snapshot.name;
+      sync.dirty = false;
+      const { indexName } = await publishSharedDirectory(sync.root, snapshot, sync.airDate);
+      sync.status = `Updating ${sync.root.name}/${indexName} while this show is open.`;
+    }
+  } catch (problem) {
+    sync.dirty = true;
+    sync.error = true;
+    sync.status = `Shared Directory updates paused for "${sync.name}". ${problem.message}`;
+    say(sync.status, true, null, 20000);
+  } finally {
+    sync.busy = false;
+    if (directorySync === sync) drawDirectoryStatus();
+  }
+}
+function stopDirectoryUpdates() {
+  const sync = directorySync;
+  if (!sync) return;
+  clearTimeout(sync.timer);
+  sync.timer = 0;
+  if (sync.dirty && !sync.error) {
+    sync.finalSnapshot = directorySnapshot();
+    flushDirectoryUpdates(sync);
+  }
+  directorySync = null;
+  drawDirectoryStatus();
+}
+$("startDirectory").onclick = async () => {
+  if (!$("directoryDate").reportValidity()) return;
+  const showId = show.id, airDate = $("directoryDate").value;
+  try {
+    const root = await window.showDirectoryPicker({ mode: "readwrite", id: "winplus-newsroom" });
+    if (showId !== show.id || directorySync) return;
+    directorySync = { root, airDate, showId, name: show.name, dirty: true, due: 0, timer: 0, busy: false, error: false,
+      status: `Writing "${show.name}" to ${root.name}...` };
+    drawDirectoryStatus();
+    await flushDirectoryUpdates(directorySync);
+  } catch (problem) {
+    if (problem.name !== "AbortError") $("directoryStatus").textContent = problem.message || "Could not open the folder.";
+  }
 };
+$("retryDirectory").onclick = () => {
+  if (!directorySync) return;
+  directorySync.error = false;
+  drawDirectoryStatus();
+  flushDirectoryUpdates(directorySync);
+};
+$("stopDirectory").onclick = stopDirectoryUpdates;
+addEventListener("beforeunload", e => {
+  if (!directorySync) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
 // The same show may be open in two windows of this browser. Take the newer one.
 addEventListener("storage", e => {
   if (e.key !== KEY + show.id || !e.newValue) return;
@@ -806,6 +1166,7 @@ addEventListener("storage", e => {
   show = next;
   if (document.activeElement !== $("name")) $("name").value = show.name;
   drawAll();
+  queueDirectoryUpdate();
 });
 
 // ---------- Shared shows ----------
@@ -971,7 +1332,7 @@ function setNet(text, bad, why = "") {
 }
 // Browsers slow down the timers of a window that is behind another one, such as the prompter, but not those of a worker.
 const ticker = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 1500)"], { type: "text/javascript" })));
-ticker.onmessage = syncNow;
+ticker.onmessage = () => { syncNow(); tickDirectoryUpdates(); };
 
 // Only one window of this browser sends and gets. The others follow through the browser's storage.
 let stopLeading = () => {}, leading = false;
@@ -1021,6 +1382,7 @@ function drawShare() {
   $("joinList").hidden = !!cloud;
   $("ownShow").textContent = `"${show.name}" is only on this laptop.`;
   $("isShared").hidden = !cloud;
+  $("resetLink").hidden = cloud?.role !== "owner";
   $("deleteShared").hidden = cloud?.role !== "owner";
   $("peopleList").replaceChildren(...people.filter(p => p.here).map(p => make("div", "person", p.email + (p.me ? " (you)" : ""))));
 }
@@ -1050,6 +1412,15 @@ async function drawLink() {   // who can open this show, and its link
 $("copyLink").onclick = async () => {
   if (!$("linkBox").value) return;
   try { await navigator.clipboard.writeText($("linkBox").value); say("The link is copied."); } catch { $("linkBox").select(); }
+};
+$("resetLink").onclick = () => {
+  if (!confirm("Make a new link? The old link will stop working, and anyone who joined only by the link will lose access.")) return;
+  attempt(async () => {
+    const { link } = await call("reset_show_link", { p_show: show.id });
+    $("linkBox").value = `${location.origin}${location.pathname}#join=${show.id}.${link}`;
+    await caughtUp();
+    say("Made a new link. The old link no longer works.");
+  });
 };
 $("share").onclick = () => { $("shareError").textContent = ""; drawShare(); drawAdmin(); drawLink(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
 $("closeShare").onclick = () => $("shareDialog").close();

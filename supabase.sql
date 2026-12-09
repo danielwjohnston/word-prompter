@@ -256,7 +256,7 @@ grant execute on function public.am_admin(), public.admin_users(), public.admin_
 -- sent to by link can open it too. Anyone can make an account (sign-up is on, without email); an admin gives the stations.
 alter table public.shows add column station text check (station ~ '^[A-Z0-9]{2,8}$');
 alter table public.shows add column link text not null default encode(extensions.gen_random_bytes(12), 'hex');
-update public.shows set station = 'KWES';
+update public.shows set station = 'KWES';   -- migration for earlier installs; no-op on a fresh database
 create index shows_station on public.shows (station);
 alter table public.members add column invited boolean not null default false;   -- came in by the link
 
@@ -267,7 +267,7 @@ create table public.station_people (
 );
 alter table public.station_people enable row level security;
 revoke all on public.station_people from public, anon, authenticated;
-insert into public.station_people select id, 'KWES' from auth.users;
+insert into public.station_people select id, 'KWES' from auth.users;   -- migration for earlier installs; no-op on a fresh database
 
 create function private.can_open(p_show text) returns boolean
 language sql stable security definer set search_path = '' as $$
@@ -400,3 +400,28 @@ revoke all on function public.my_account(), public.create_show(text, jsonb, text
   public.join_show(text, text), public.admin_set_stations(uuid, text[]) from public, anon;
 grant execute on function public.my_account(), public.create_show(text, jsonb, text), public.build_shows(jsonb, text), public.show_link(text),
   public.join_show(text, text), public.admin_set_stations(uuid, text[]) to authenticated;
+
+-- ---------- Resetting a share link, and cleanup ----------
+-- On an existing database, run just this section in the Supabase SQL editor.
+drop function if exists public.am_admin();
+
+-- Gives a show a fresh link code and removes link-only access. Station members and the owner keep access.
+create function public.reset_show_link(p_show text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_link text := encode(extensions.gen_random_bytes(12), 'hex');
+begin
+  perform private.need_role(p_show, '{owner}');
+  update public.shows set link = v_link where id = p_show;
+  delete from public.members m
+  where m.show_id = p_show and m.role <> 'owner' and m.invited
+    and not exists (
+      select 1 from public.shows s
+      join public.station_people p on p.station = s.station and p.user_id = m.user_id
+      where s.id = p_show
+    );
+  update public.members set invited = false where show_id = p_show and invited;
+  return jsonb_build_object('link', v_link);
+end $$;
+
+revoke all on function public.reset_show_link(text) from public, anon;
+grant execute on function public.reset_show_link(text) to authenticated;

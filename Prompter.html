@@ -224,8 +224,8 @@ async function readDocx(buffer) {
   return script;
 }
 
-// Text in brackets is a cue, not something to say.
-const CUE = /\[[^\]]*\]|\{[^}]*\}|<[^>]*>/g;
+// Text in brackets is a cue, not something to say. Leave comparisons like 5 < 10 alone.
+const CUE = /\[[^[\]]*\]|\{[^{}]*\}|<(?![ \t]*[=+-]?\d)[^<>]*>/g;
 
 // The newsroom's Word template has a page for each story: "A BLOCK", "STORY #: 1", "SLUG: ...", "FORMAT: ...", then cues and words.
 // Those lines become one title. Blanks that were not filled in, and pages that were not used, are left out.
@@ -466,7 +466,7 @@ function render(paragraphs) {
     if (para.heading) p.classList.add("heading");
     if (para.note) p.classList.add("note");
     for (const kind of ["quiet", "empty", "sot"]) if (para[kind]) p.classList.add(kind);
-    if (/[\[{<]/.test(para.text) && !para.text.replace(CUE, "").trim()) p.classList.add("cues");
+    if (para.text.trim() && !para.text.replace(CUE, "").trim()) p.classList.add("cues");
     p.scriptText = para.text;
     p.story = para.story;
     if (para.label) {
@@ -474,12 +474,16 @@ function render(paragraphs) {
       if (!para.heading) { p.classList.add("bullet"); p.style.marginLeft = para.list.level * 0.8 + "em"; }
     }
     // Text in [square], {curly} or <angle> brackets is shown as a cue, even if Word split it into several runs.
-    let inCue = "";
+    let inCue = "", at = 0;
     for (const run of para.runs) {
       for (const piece of run.text.split(/(?=[\[{<])|(?<=[\]}>])/)) {
-        if (!inCue && piece.startsWith("[") && para.text.includes("]")) inCue = "]";
-        if (!inCue && piece.startsWith("{") && para.text.includes("}")) inCue = "}";
-        if (!inCue && piece.startsWith("<") && para.text.includes(">")) inCue = ">";
+        if (!piece) continue;
+        if (!inCue) {
+          const rest = para.text.slice(at);
+          if (piece.startsWith("[") && /^\[[^[\]]*\]/.test(rest)) inCue = "]";
+          else if (piece.startsWith("{") && /^\{[^{}]*\}/.test(rest)) inCue = "}";
+          else if (piece.startsWith("<") && /^<(?![ \t]*[=+-]?\d)[^<>]*>/.test(rest)) inCue = ">";
+        }
         const span = document.createElement("span");
         span.textContent = piece;
         if (run.b) span.style.fontWeight = "800";
@@ -491,6 +495,7 @@ function render(paragraphs) {
         if (inCue === "}") span.classList.add("who");
         p.append(span);
         if (inCue && piece.endsWith(inCue)) inCue = "";
+        at += piece.length;
       }
     }
     return p;
