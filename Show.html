@@ -81,6 +81,10 @@
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .buttons .last { margin-left: auto; }
   #list div, #sharedList div, #joinList div { display: flex; gap: 8px; margin-bottom: 6px; }
+  #sharedList .day, #joinList .day { align-items: center; justify-content: space-between; margin-top: 14px; }
+  #sharedList details, #joinList details { margin-top: 14px; }
+  summary { cursor: pointer; margin-bottom: 8px; }
+  #dayRow { display: flex; flex-wrap: wrap; gap: 8px; }
   #list .pick, #sharedList .pick, #joinList .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   #share.ok { border-color: #3c7a48; }
   #share.bad { background: #6b4300; border-color: #c98a1d; }
@@ -173,6 +177,9 @@
 <dialog id="showsDialog" aria-labelledby="showsTitle">
   <h2 id="showsTitle">Shows</h2>
   <div id="sharedList"></div>
+  <h3>Make a day's shows</h3>
+  <div id="dayRow"><input id="day" type="date" aria-label="Day"><button id="makeDay" class="primary"></button></div>
+  <p id="dayNote" role="status"></p>
   <h3>On this laptop</h3>
   <div id="list"></div>
   <p>Use Save show for a backup file, and Open a saved show to bring one back.</p>
@@ -242,7 +249,7 @@ function settle(block, i) {   // gives the story at this place a position betwee
   block[i].pos = before === undefined ? (after ?? 2) - 1 : after === undefined ? before + 1 : (before + after) / 2;
   inOrder([block]);
 }
-const newShow = () => ({ kind: "show", id: newId(), name: "New show", saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: inOrder(START.map(b => b.map(s => newStory(...s)))) });
+const newShow = (layout = START) => ({ kind: "show", id: newId(), name: "New show", saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: inOrder(layout.map(b => b.map(s => newStory(...s)))) });
 
 // A file may have been changed by hand or come from somewhere else, so take only what is expected.
 function cleanShow(data) {
@@ -717,7 +724,12 @@ function drawShows() {
     return line;
   }));
 }
-$("shows").onclick = () => { drawShows(); $("showsDialog").showModal(); };
+$("shows").onclick = () => {
+  if (!$("day").value) $("day").value = new Date(Date.now() + 864e5).toLocaleDateString("en-CA");   // tomorrow
+  drawDay();
+  drawShows();
+  $("showsDialog").showModal();
+};
 $("closeShows").onclick = () => $("showsDialog").close();
 $("newShow").onclick = () => { use(newShow()); save(); $("showsDialog").close(); $("name").select(); shareNew(); };
 $("openFile").onclick = () => $("picker").click();
@@ -1051,26 +1063,113 @@ $("signOut").onclick = () => attempt(async () => {
 });
 async function drawShared(box) {
   if (!session()) { box.replaceChildren(make("p", "", "To open the shared shows, close this, click the button at the top right and sign in.")); return; }
+  const wasOpen = !!box.querySelector("details")?.open;
   box.replaceChildren(make("h3", "", "Shared shows"), make("p", "", "Looking..."));
   let list;
   try { list = await call("list_shows"); } catch { box.lastChild.textContent = "The shared shows can't be reached right now. The ones you opened before are below."; return; }
   if (!list.length) { box.lastChild.textContent = "None yet."; return; }
-  box.replaceChildren(box.firstChild, ...list.map(s => {
-    const line = make("div"), pick = make("button", "pick", s.name), open = make("button", "primary", "Open");
-    pick.onclick = () => {
-      $("showsDialog").close();
-      $("shareDialog").close();
-      if (s.id === show.id && cloud) return;
-      if (!readJson(CLOUD + s.id)) localStorage.setItem(CLOUD + s.id, JSON.stringify({ role: "viewer", seq: 0, info: null, infoSeq: 0, base: {}, sent: [] }));   // view only until the show is here
-      use(readShow(s.id) || { kind: "show", id: s.id, name: String(s.name), saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: [[]] });
-      save();
+  const open = s => {
+    $("showsDialog").close();
+    $("shareDialog").close();
+    if (s.id === show.id && cloud) return;
+    if (!readJson(CLOUD + s.id)) localStorage.setItem(CLOUD + s.id, JSON.stringify({ role: "viewer", seq: 0, info: null, infoSeq: 0, base: {}, sent: [] }));   // view only until the show is here
+    use(readShow(s.id) || { kind: "show", id: s.id, name: String(s.name), saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: [[]] });
+    save();
+  };
+  const button = (className, text, label, work) => {
+    const b = make("button", className, text);
+    b.setAttribute("aria-label", label);
+    b.onclick = async () => {
+      b.disabled = true;
+      try { if (await work() === false) { b.disabled = false; return; } }
+      catch (problem) { b.disabled = false; alert(problem.status ? problem.message : "The internet can't be reached. Try again."); return; }
+      drawShared(box);
     };
-    open.setAttribute("aria-label", "Open " + s.name);
-    open.onclick = pick.onclick;
-    line.append(pick, open);
+    return b;
+  };
+  const archive = (shows, archived) => call("archive_shows", { p_shows: shows.map(s => s.id), p_archived: archived });
+  const row = s => {
+    const line = make("div"), pick = make("button", "pick", s.name);
+    pick.onclick = () => open(s);
+    line.append(pick);
+    if (!s.archived) line.append(button("plain", "Archive", "Archive " + s.name, () => archive([s], true)));
+    else {
+      line.append(button("plain", "Put back", "Put back " + s.name, () => archive([s], false)));
+      if (s.mine) line.append(button("plain", "Delete", "Delete " + s.name, async () => {
+        if (!confirm(`Delete "${s.name}" for everyone? This can't be undone.`)) return false;
+        await call("delete_show", { p_show: s.id });
+        if (s.id === show.id) leave([s.id]); else forget(s.id);
+      }));
+    }
     return line;
-  }));
+  };
+  const shows = list.map(s => ({ ...s, name: String(s.name), day: dayIn(String(s.name)) }))
+    .sort((a, b) => b.day - a.day || (a.onAir || "").localeCompare(b.onAir || "") || a.name.localeCompare(b.name));
+  const now = shows.filter(s => !s.archived), old = shows.filter(s => s.archived), parts = [];
+  for (const day of new Set(now.map(s => s.day))) {
+    const these = now.filter(s => s.day === day), head = make("div", "day");
+    if (day) {
+      head.append(make("b", "", dayName(new Date(day))), button("plain", "Archive this day", "Archive every show of " + dayName(new Date(day)), () => archive(these, true)));
+      parts.push(head);
+    } else if (parts.length) { head.append(make("b", "", "Other shows")); parts.push(head); }
+    parts.push(...these.map(row));
+  }
+  if (!now.length) parts.push(make("p", "", "None. Look under Archived."));
+  if (old.length) {
+    const more = make("details");
+    more.open = wasOpen;
+    more.append(make("summary", "", `Archived (${old.length})`), ...old.map(row));
+    parts.push(more);
+  }
+  box.replaceChildren(make("h3", "", "Shared shows"), ...parts);
 }
+
+// ---------- A day's shows ----------
+// What is on each day: the name, on air, off air, the days (0 is Sunday) and whether it is a short cut-in. An empty time is typed in the show.
+const SCHEDULE = [
+  ["5am", "05:00", "06:00", "12345"], ["6am", "06:00", "07:00", "12345"], ["7am Streaming", "07:00", "", "12345"],
+  ["7:26am cut-in", "07:26", "", "12345", true], ["7:56am cut-in", "07:56", "", "12345", true], ["8am and noon cut-ins", "08:26", "", "12345", true],
+  ["4pm", "16:00", "16:30", "12345"], ["5pm", "17:00", "17:30", "12345"], ["6pm", "18:00", "18:30", "12345"], ["6:30pm", "18:30", "19:00", "12345"], ["10pm", "22:00", "22:35", "12345"],
+  ["6pm", "18:00", "", "6"], ["10pm", "22:00", "", "06"],
+];
+const CUT_IN = [[["OPEN", "OPEN"], [], ["WX", "WX"], ["GOODBYE", "RDR"]]];
+const dayName = date => date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }).replace(",", "");
+function dayIn(name) {   // the day at the end of "6pm - Fri Dec 11", in the year that is nearest to now. 0 if there is none
+  const found = name.match(/ - \w{3} (\w{3} \d{1,2})$/), year = new Date().getFullYear();
+  if (!found) return 0;
+  return [year - 1, year, year + 1].map(y => Date.parse(`${found[1]} ${y}`) || 0).sort((a, b) => Math.abs(a - Date.now()) - Math.abs(b - Date.now()))[0];
+}
+const chosenDay = () => $("day").value ? new Date($("day").value + "T12:00") : null;
+const showsOn = date => SCHEDULE.filter(([, , , days]) => days.includes(date.getDay())).map(([name, on, off, , short]) =>
+  ({ ...newShow(short ? CUT_IN : START), name: `${name} - ${dayName(date)}`, onAir: on, offAir: off }));
+function drawDay() {
+  const date = chosenDay();
+  $("makeDay").disabled = !date;
+  $("makeDay").textContent = date ? `Make the ${dayName(date)} shows` : "Choose a day";
+  $("dayNote").textContent = "";
+}
+$("day").oninput = drawDay;
+$("makeDay").onclick = async () => {
+  const date = chosenDay(), shows = showsOn(date);
+  $("makeDay").disabled = true;
+  $("dayNote").textContent = "Making them...";
+  let made;
+  try {
+    if (session()) {
+      made = await call("build_shows", { p_shows: shows.map(s => ({ id: s.id, info: infoOf(s),
+        stories: [...pieces(s)].map(([id, { block, pos, gone, ...data }]) => ({ id, base: 0, block, pos, gone, data })) })) });
+      drawShared($("sharedList"));
+    } else {
+      const here = new Set(savedShows().map(s => s.name)), missing = shows.filter(s => !here.has(s.name));
+      for (const s of missing) localStorage.setItem(KEY + s.id, JSON.stringify({ ...s, saved: Date.now() }));
+      made = missing.length;
+      drawShows();
+    }
+    $("dayNote").textContent = made === shows.length ? `Made ${made} for ${dayName(date)}.${session() ? "" : " They are only on this laptop, because you are not signed in."}`
+      : made ? `Made ${made} for ${dayName(date)}. The others were already there.` : `The ${dayName(date)} shows were already there. Some may be under Archived.`;
+  } catch (problem) { $("dayNote").textContent = problem.status ? problem.message : "They could not be made. Check the internet and try again."; }
+  $("makeDay").disabled = false;
+};
 
 // ---------- Print ----------
 $("print").onclick = () => $("printDialog").showModal();

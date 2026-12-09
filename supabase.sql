@@ -7,7 +7,8 @@ create table public.shows (
   id text primary key check (id ~ '^[a-z0-9]{8,40}$'),
   info jsonb not null check (jsonb_typeof(info) = 'object' and length(info::text) < 100000),
   info_seq bigint not null default 1,
-  seq bigint not null default 1          -- goes up by one with every change to the show
+  seq bigint not null default 1,         -- goes up by one with every change to the show
+  archived boolean not null default false
 );
 create table public.members (           -- who has opened each show, and who shared it (owner)
   show_id text not null references public.shows on delete cascade,
@@ -61,7 +62,8 @@ create function public.list_shows() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 begin
   perform private.need_account();
-  return (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', info ->> 'name') order by info ->> 'name'), '[]') from public.shows);
+  return (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', info ->> 'name', 'onAir', info ->> 'onAir', 'archived', archived,
+      'mine', exists (select 1 from public.members m where m.show_id = s.id and m.user_id = auth.uid() and m.role = 'owner')) order by info ->> 'name'), '[]') from public.shows s);
 end $$;
 
 create function public.create_show(p_show text, p_info jsonb) returns void
@@ -129,9 +131,36 @@ begin
       from public.members where show_id = p_show));
 end $$;
 
+-- Archiving only moves a show to another list. It can still be opened, so nothing stops if it is on the air. Anyone can do it and undo it.
+create function public.archive_shows(p_shows text[], p_archived boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_account();
+  update public.shows set archived = p_archived where id = any (p_shows);
+end $$;
+
+-- Makes a day's shows in one go: all or none, and never a second one with the same name, even if two people ask at once.
+create function public.build_shows(p_shows jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare c jsonb; made int := 0;
+begin
+  perform private.need_account();
+  if jsonb_array_length(p_shows) > 40 then raise exception 'Too many shows at once.'; end if;
+  perform pg_advisory_xact_lock(7001);
+  for c in select * from jsonb_array_elements(p_shows) loop
+    if exists (select 1 from public.shows where info ->> 'name' = c -> 'info' ->> 'name') then continue; end if;
+    perform public.create_show(c ->> 'id', c -> 'info');
+    perform public.sync_show(c ->> 'id', 0, '', jsonb_build_object('stories', c -> 'stories'));
+    made := made + 1;
+  end loop;
+  return made;
+end $$;
+
 revoke all on schema private from public, anon, authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
 revoke all on function public.list_shows(), public.create_show(text, jsonb), public.delete_show(text),
   public.sync_show(text, bigint, text, jsonb) from public, anon;
 grant execute on function public.list_shows(), public.create_show(text, jsonb), public.delete_show(text),
   public.sync_show(text, bigint, text, jsonb) to authenticated;
+revoke all on function public.archive_shows(text[], boolean), public.build_shows(jsonb) from public, anon;
+grant execute on function public.archive_shows(text[], boolean), public.build_shows(jsonb) to authenticated;
