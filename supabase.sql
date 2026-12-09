@@ -425,3 +425,32 @@ end $$;
 
 revoke all on function public.reset_show_link(text) from public, anon;
 grant execute on function public.reset_show_link(text) to authenticated;
+
+-- ---------- Pre-approved station emails ----------
+-- Emails listed here receive their station(s) automatically when they create an account.
+create table public.station_invites (
+  email text not null check (email = lower(trim(email)) and email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  station text not null check (station ~ '^[A-Z0-9]{2,8}$'),
+  primary key (email, station)
+);
+alter table public.station_invites enable row level security;
+revoke all on public.station_invites from public, anon, authenticated;
+
+create function private.claim_station_invites() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_email text := lower(trim(coalesce(new.email, '')));
+begin
+  if v_email <> '' then
+    insert into public.station_people (user_id, station)
+      select new.id, i.station from public.station_invites i where i.email = v_email
+      on conflict do nothing;
+    delete from public.station_invites where email = v_email;
+  end if;
+  return new;
+end $$;
+
+revoke all on function private.claim_station_invites() from public, anon, authenticated;
+
+create trigger claim_station_invites
+  after insert on auth.users
+  for each row execute function private.claim_station_invites();
