@@ -8,7 +8,7 @@ A teleprompter that runs from Word documents. It works online in Edge or Chrome,
 - A Show menu to hide story titles, cues, production lines or package endings, so only the words are left
 - Follows the presenter's voice, holds through ad libs and picks up again, with a sound meter to show that the microphone works
 
-`Show.html` is a show builder: a rundown and its scripts in one page, for people without Word. It keeps shows in the browser, and `Prompter.html#show=<id>` reads them from there.
+`Show.html` is a show builder: a rundown and its scripts in one page, for people without Word. It keeps shows in the browser, and `Prompter.html#show=<id>` reads them from there. It has start, end and back times, over/under and a live show bar. A show can be shared so several laptops edit it at once: people sign in, and only those added to a show can open it. The shared shows are in a Supabase database set up by `supabase.sql`. The key in `Show.html` is the public one and opens nothing without signing in.
 
 `Prompter.html` is the whole prompter. `Start-Prompter.ps1` is the launcher for offline PCs. `sw.js` lets the web version open without internet. After changing any of the files in the zip, run `build.ps1` to rebuild `WordPrompter.zip`.
 

@@ -8,7 +8,7 @@
   :root { --bg: #14161a; --panel: #1d2026; --line: #343943; --text: #f1f3f5; --dim: #a4acb8; --blue: #1769aa; --sky: #7cc4ff; --green: #7be08a; color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
-  body { display: grid; grid-template-rows: auto 1fr; background: var(--bg); color: var(--text); font: 15px/1.4 "Segoe UI", Arial, sans-serif; }
+  body { display: grid; grid-template-rows: auto auto 1fr; background: var(--bg); color: var(--text); font: 15px/1.4 "Segoe UI", Arial, sans-serif; }
   button, input, textarea { font: inherit; color: inherit; }
   button { background: #2c313a; border: 1px solid #474e5b; border-radius: 6px; padding: 7px 13px; cursor: pointer; white-space: nowrap; }
   button:hover { background: #3a404b; }
@@ -22,6 +22,15 @@
   body > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
   #name { width: 280px; font-size: 18px; font-weight: 600; }
   #status { color: var(--dim); margin-right: auto; }
+  #times { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 16px; background: #181b20; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  #times label { color: var(--dim); font-size: 13px; }
+  #times input[type="time"] { width: auto; padding: 4px 8px; margin-left: 4px; color: var(--text); }
+  #times input[type="checkbox"] { width: auto; }
+  #balance { font-weight: 600; }
+  .good { color: var(--green); } .light { color: #ffb454; } .heavy { color: #ff7b72; }
+  #missing { color: #ffb454; font-size: 13px; }
+  #live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-left: auto; }
+  #left { font-size: 22px; font-weight: 700; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); min-height: 0; }
   #rundown { overflow: auto; border-right: 1px solid var(--line); padding-bottom: 60px; }
   .cols, .row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 70px 84px 44px; gap: 10px; align-items: center; padding: 8px 16px; }
@@ -44,18 +53,26 @@
   .talent { color: var(--green); }
   .time { text-align: right; font-variant-numeric: tabular-nums; }
   .time.guess { color: var(--dim); }
+  .start, .back { display: none; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+  .timed .cols, .timed .row { grid-template-columns: 38px minmax(0, 1fr) 60px 64px 40px 62px 62px; gap: 8px; }
+  .timed .start, .timed .back { display: block; }
+  .start.fixed { color: var(--sky); }
+  .start.late { color: #ff7b72; font-weight: 700; }
+  .time.none { color: #ffb454; }
+  .row.now { background: #1d3b25; }
+  .row.now[aria-current="true"] { background: #1f4a45; }
   .note { grid-column: 2 / -1; color: var(--dim); font-size: 13px; margin-top: -6px; }
   #addBlock { margin: 12px 16px; }
-  #story { display: grid; grid-template-rows: auto auto auto 1fr; gap: 12px; padding: 14px 18px; min-height: 0; }
+  #story { display: grid; grid-template-rows: auto auto auto auto 1fr; gap: 12px; padding: 14px 18px; min-height: 0; }
   #story .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   #story h2 { margin: 0 auto 0 0; font-size: 20px; }
-  .fields { display: grid; grid-template-columns: 2fr 1fr 1fr 90px; gap: 10px; }
+  .fields { display: grid; grid-template-columns: 2fr 1fr 1fr 80px 130px; gap: 10px; }
   .fields label { color: var(--dim); font-size: 13px; }
   .fields input { display: block; margin-top: 3px; color: var(--text); font-size: 15px; }
   .fields .wide { grid-column: 1 / -1; }
   #cues { display: flex; flex-wrap: wrap; gap: 6px; }
   #cues button { padding: 4px 10px; font-size: 13px; color: var(--green); }
-  #script { resize: none; min-height: 200px; height: 100%; font-size: 20px; line-height: 1.5; padding: 14px 16px; }
+  #script { grid-row: 5; resize: none; min-height: 200px; height: 100%; font-size: 20px; line-height: 1.5; padding: 14px 16px; }
   #empty { padding: 60px 24px; color: var(--dim); text-align: center; }
   dialog { color: var(--text); background: var(--panel); border: 1px solid #474e5b; border-radius: 10px; padding: 22px; width: 480px; max-width: 94vw; }
   dialog::backdrop { background: #000a; }
@@ -63,8 +80,20 @@
   dialog p { color: var(--dim); }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .buttons .last { margin-left: auto; }
-  #list div { display: flex; gap: 8px; margin-bottom: 6px; }
-  #list .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  #list div, #sharedList div { display: flex; gap: 8px; margin-bottom: 6px; }
+  #list .pick, #sharedList .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  #share.ok { border-color: #3c7a48; }
+  #share.bad { background: #6b4300; border-color: #c98a1d; }
+  .who { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: #5b3d8f; color: #fff; font-size: 12px; font-weight: 400; }
+  #alsoHere { background: #4a3273; border-radius: 6px; padding: 6px 12px; }
+  #shareDialog label { display: block; margin-bottom: 10px; color: var(--dim); font-size: 13px; }
+  #shareDialog label input { display: block; margin-top: 3px; color: var(--text); font-size: 15px; }
+  #shareDialog h3 { margin: 18px 0 8px; font-size: 15px; }
+  .person { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .person span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .person input { flex: 1; min-width: 0; }
+  select { font: inherit; color: inherit; background: #121418; border: 1px solid var(--line); border-radius: 6px; padding: 7px; }
+  #shareError { color: #ff9a92; }
   #message { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; background: #353b46; border-radius: 8px; padding: 10px 16px; z-index: 5; }
   #message.error { background: #9b2720; }
   #paper { display: none; }
@@ -97,11 +126,24 @@
   <input id="name" aria-label="Show name" maxlength="80" autocomplete="off">
   <button id="shows">Shows...</button>
   <span id="status"></span>
+  <button id="share">Share...</button>
   <button id="saveCopy" title="Saves the show as a file you can keep, or carry to another laptop">Save show</button>
   <button id="openFile" title="Opens a show file made with Save show. You can also drop the file on this page.">Open a saved show...</button>
   <button id="print">Print...</button>
   <button id="prompter" class="primary">Open prompter</button>
 </header>
+<div id="times">
+  <label>On air <input type="time" step="1" id="onAirAt"></label>
+  <label>Off air <input type="time" step="1" id="offAirAt"></label>
+  <span id="balance"></span><span id="missing"></span>
+  <button id="freeze" class="plain" aria-pressed="false" title="Keeps every page number as it is. A story added after A3 becomes A3A.">Freeze pages</button>
+  <div id="live">
+    <span id="now"></span><span id="left" hidden></span>
+    <label id="followLabel" hidden title="Moves to the next story when the prompter reaches it"><input type="checkbox" id="follow" checked> Follow prompter</label>
+    <button id="next" class="primary" hidden>Next</button>
+    <button id="go">Start show</button>
+  </div>
+</div>
 <main>
   <section id="rundown" aria-label="Rundown"></section>
   <section id="story" aria-label="Story">
@@ -113,11 +155,13 @@
       <button id="down" class="plain" title="Alt+Down in the rundown">Move down</button>
       <button id="remove" class="plain">Delete</button>
     </div>
+    <div id="alsoHere" hidden></div>
     <div class="fields">
       <label>Slug <input id="slug" maxlength="120" autocomplete="off"></label>
       <label>Format <input id="format" list="formats" maxlength="30" autocomplete="off"></label>
       <label>Talent <input id="talent" list="talents" maxlength="60" autocomplete="off"></label>
       <label>Run time <input id="time" maxlength="8" autocomplete="off" title="Minutes and seconds, such as 1:30. Leave it empty to work it out from the words."></label>
+      <label>Must start at <input type="time" step="1" id="hit" title="A fixed time, such as weather at 11:15. Leave it empty for most stories."></label>
       <label class="wide">Notes (not in the prompter) <input id="notes" maxlength="300" autocomplete="off"></label>
     </div>
     <div id="cues" role="group" aria-label="Add a cue"></div>
@@ -127,10 +171,38 @@
 </main>
 <datalist id="formats"></datalist><datalist id="talents"></datalist>
 <dialog id="showsDialog" aria-labelledby="showsTitle">
-  <h2 id="showsTitle">Shows on this laptop</h2>
+  <h2 id="showsTitle">Shows</h2>
+  <div id="sharedList"></div>
+  <h3>On this laptop</h3>
   <div id="list"></div>
-  <p>Shows are kept in this browser only. Use Save show for a backup, and Open a saved show to bring one back.</p>
+  <p>Use Save show for a backup file, and Open a saved show to bring one back.</p>
   <div class="buttons"><button id="newShow" class="primary">New show</button><button id="closeShows" class="last">Close</button></div>
+</dialog>
+<dialog id="shareDialog" aria-labelledby="shareTitle">
+  <h2 id="shareTitle">Work on a show together</h2>
+  <form id="signIn">
+    <p>Sign in with the account the show's owner made for you.</p>
+    <label>Email <input id="email" type="email" autocomplete="username" required></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <div class="buttons"><button class="primary">Sign in</button></div>
+  </form>
+  <div id="signedIn">
+    <p id="account"></p>
+    <div id="notShared"><p>This show is only on this laptop.</p><button id="shareThis" class="primary">Share this show</button></div>
+    <div id="isShared">
+      <h3>People on this show</h3>
+      <div id="peopleList"></div>
+      <form id="addPerson" class="person">
+        <input id="newEmail" type="email" placeholder="Email of their account" aria-label="Email of the person to add" required>
+        <select id="newRole" aria-label="What they can do"><option value="editor">Can edit</option><option value="viewer">Can view</option><option value="owner">Owner</option></select>
+        <button>Add</button>
+      </form>
+      <button id="deleteShared" class="plain">Delete this show for everyone</button>
+    </div>
+    <div class="buttons"><button id="signOut" title="Signs out and removes the shared shows from this laptop. They stay online.">Sign out and clear this laptop</button></div>
+  </div>
+  <p id="shareError" role="alert"></p>
+  <div class="buttons"><button id="closeShare" class="last">Close</button></div>
 </dialog>
 <dialog id="printDialog" aria-labelledby="printTitle">
   <h2 id="printTitle">Print</h2>
@@ -152,10 +224,10 @@ const make = (tag, className, text) => {
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 // ---------- The show ----------
-const FIELDS = ["slug", "format", "talent", "time", "notes", "script"];
+const FIELDS = ["slug", "format", "talent", "time", "hit", "notes", "script"];
 const FORMATS = ["RDR", "VO", "SOT", "VO/SOT", "PKG", "LIVE", "WIPE VO", "WX", "OPEN", "BREAK"];
 const CUES = ["TAKE VO", "WIPE VO", "TAKE SOT", "VO CONT", "TAKE PKG", "TAKE LIVE", "BACK ON CAM"];
-const newStory = (slug = "", format = "") => ({ id: newId(), slug, format, talent: "", time: "", notes: "", script: "", skip: false });
+const newStory = (slug = "", format = "") => ({ id: newId(), slug, format, talent: "", time: "", hit: "", notes: "", script: "", page: "", skip: false, pos: 0 });
 // The same order as the newsroom's Word rundown, with one empty story where the news goes.
 const START = [
   [["OPEN", "OPEN"], [], ["TEASE 1 - FIRST VIDEO", "WIPE VO"], ["TEASE 1 - SECOND VIDEO", "WIPE VO"], ["BREAK 1", "BREAK"]],
@@ -164,19 +236,39 @@ const START = [
   [[], ["TEASE 4", "RDR"], ["BREAK 4", "BREAK"]],
   [["WX RECAP", "RDR"], ["GOODBYE", "RDR"], ["COPYRIGHT", "VO"]],
 ];
-const newShow = () => ({ kind: "show", id: newId(), name: "New show", saved: 0, blocks: START.map(b => b.map(s => newStory(...s))) });
+const inOrder = blocks => {
+  for (const block of blocks) if (!block.every((s, i) => Number.isFinite(s.pos) && (!i || s.pos >= block[i - 1].pos)) || new Set(block.map(s => s.pos)).size < block.length) block.forEach((s, i) => { s.pos = i + 1; });
+  return blocks;
+};
+function settle(block, i) {   // gives the story at this place a position between its neighbors
+  const before = block[i - 1]?.pos, after = block[i + 1]?.pos;
+  block[i].pos = before === undefined ? (after ?? 2) - 1 : after === undefined ? before + 1 : (before + after) / 2;
+  inOrder([block]);
+}
+const newShow = () => ({ kind: "show", id: newId(), name: "New show", saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: inOrder(START.map(b => b.map(s => newStory(...s)))) });
 
 // A file may have been changed by hand or come from somewhere else, so take only what is expected.
 function cleanShow(data) {
   if (data?.kind !== "show" || !Array.isArray(data.blocks)) throw new Error("This file is not a saved show.");
   const text = (x, most) => typeof x === "string" ? x.slice(0, most) : "";
   return { kind: "show", id: text(data.id, 40) || newId(), name: text(data.name, 80) || "Show", saved: +data.saved || 0,
-    blocks: data.blocks.slice(0, 26).map(b => (Array.isArray(b) ? b : []).map(s => ({
-      id: text(s?.id, 40) || newId(), ...Object.fromEntries(FIELDS.map(f => [f, text(s?.[f], 100000)])), skip: s?.skip === true }))) };
+    onAir: timeOfDay(data.onAir), offAir: timeOfDay(data.offAir), frozen: data.frozen === true, live: cleanLive(data.live),
+    blocks: inOrder(data.blocks.slice(0, 26).map(b => (Array.isArray(b) ? b : []).map(s => ({
+      id: text(s?.id, 40) || newId(), ...Object.fromEntries(FIELDS.map(f => [f, text(s?.[f], 100000)])), hit: timeOfDay(s?.hit), page: text(s?.page, 8), skip: s?.skip === true, pos: s?.pos })))) };
+}
+const timeOfDay = x => typeof x === "string" && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(x) ? x : "";
+// The show while it runs: the story it is at, and when each story started.
+function cleanLive(x) {
+  if (typeof x?.at !== "string" || !x.began || typeof x.began !== "object") return null;
+  const began = Object.fromEntries(Object.entries(x.began).filter(([, ms]) => Number.isFinite(ms)));
+  return Number.isFinite(began[x.at]) ? { at: x.at, began } : null;
 }
 
 const KEY = "show:";
-let show, selected = "", channel = null, onAir = "", heardFrom = -Infinity;
+const CLOUD = "cloud:";   // what this laptop knows about the shared version of a show
+const readJson = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+let cloud = null, people = [];
+let show, lastOrder = [], selected = "", channel = null, onAir = "", heardFrom = -Infinity;
 const allStories = () => show.blocks.flat();
 const find = id => {
   for (const [b, block] of show.blocks.entries()) {
@@ -187,9 +279,14 @@ const find = id => {
 };
 const letterOf = b => String.fromCharCode(65 + b);
 // A block that starts with the open or the weather starts at 0, as in the newsroom's rundown.
-const pageOf = (b, i) => letterOf(b) + (i + (/^(OPEN|WX)$/i.test(show.blocks[b][0].format.trim()) ? 0 : 1));
+const pageOf = (b, i) => show.frozen && show.blocks[b][i].page || letterOf(b) + (i + (/^(OPEN|WX)$/i.test(show.blocks[b][0].format.trim()) ? 0 : 1));
 
 function save() {
+  if (show.live && !running().some(s => s.id === show.live.at)) {   // the current story was skipped or deleted
+    const was = lastOrder.indexOf(show.live.at), next = running().find(s => lastOrder.indexOf(s.id) > was) || running().at(-1);
+    show.live = next ? { at: next.id, began: { ...show.live.began, [next.id]: show.live.began[next.id] ?? Date.now() } } : null;
+  }
+  lastOrder = allStories().map(s => s.id);
   show.saved = Math.max(Date.now(), show.saved + 1);
   try {
     localStorage.setItem(KEY + show.id, JSON.stringify(show));
@@ -217,6 +314,114 @@ const secondsOf = s => s.skip ? 0 : typedTime(s.time) ?? guess(s);
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const sum = stories => stories.reduce((n, s) => n + secondsOf(s), 0);
 
+// The plan: when each story starts, and the latest it can start for the show to end on time.
+// Times are in seconds from the on-air time, so a show may go past midnight.
+const DAY = 86400;
+const daySeconds = text => { const [h, m, s = 0] = text.split(":").map(Number); return h * 3600 + m * 60 + s; };
+const secondsNow = (ms = Date.now()) => { const d = new Date(ms); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); };
+const running = () => allStories().filter(s => !s.skip);
+const signed = s => (s < 0 ? "-" : "+") + clock(Math.abs(s));
+function dayClock(seconds) {
+  const s = ((Math.round(seconds) % DAY) + DAY) % DAY;
+  return `${Math.floor(s / 3600) % 12 || 12}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+function plan(now = Date.now()) {
+  const list = running(), at = show.live ? list.findIndex(s => s.id === show.live.at) : -1;
+  if (!show.onAir && at < 0) return null;
+  const zero = show.onAir ? daySeconds(show.onAir) : secondsNow(Math.min(...Object.values(show.live.began)));
+  const near = s => ((s - zero + DAY * 1.5) % DAY) - DAY / 2;   // up to 12 hours either side of the on-air time
+  const length = show.offAir && show.onAir ? ((daySeconds(show.offAir) - zero + DAY) % DAY) || DAY : null;
+  const start = new Map(), back = new Map(), late = new Set();
+  let t = 0;
+  list.forEach((s, i) => {
+    const began = at >= 0 && i <= at ? show.live.began[s.id] : undefined;
+    if (began !== undefined) t = near(secondsNow(began));
+    else if (at >= 0 && i < at) return;   // passed over
+    else if (s.hit) { const hit = near(daySeconds(s.hit)); if (t > hit) late.add(s.id); t = Math.max(t, hit); }
+    start.set(s.id, t);
+    t += i === at ? Math.max(secondsOf(s), Math.floor((now - began) / 1000)) : secondsOf(s);
+  });
+  if (length !== null) {
+    let b = length;
+    for (const s of list.toReversed()) { b = s.hit ? near(daySeconds(s.hit)) : b - secondsOf(s); back.set(s.id, b); }
+  }
+  // Before the show: the stories against the time there is. During it: when it will really end.
+  const over = length === null ? null : at >= 0 ? t - length : sum(list) - length;
+  return { zero, start, back, late, over, at, list };
+}
+function drawTimes() {
+  const p = plan();
+  $("rundown").classList.toggle("timed", !!p);
+  for (const row of $("rundown").querySelectorAll(".row")) {
+    const id = row.dataset.id, s = find(id)?.story, start = row.querySelector(".start"), back = row.querySelector(".back");
+    if (!s) continue;
+    row.classList.toggle("now", show.live?.at === id);
+    start.textContent = p?.start.has(id) ? dayClock(p.zero + p.start.get(id)) : "";
+    start.className = "start" + (p?.late.has(id) ? " late" : s.hit ? " fixed" : "");
+    start.title = p?.late.has(id) ? `This story must start at ${dayClock(daySeconds(s.hit))}, but the stories before it run too long` : "";
+    back.textContent = p?.back.has(id) ? dayClock(p.zero + p.back.get(id)) : "";
+  }
+  const over = p?.over ?? null;
+  $("balance").textContent = over === null ? "" : over === 0 ? "On time" : `${signed(over)} ${over > 0 ? "over" : "under"}`;
+  $("balance").className = over === null ? "" : over === 0 ? "good" : over > 0 ? "heavy" : "light";
+  const none = p ? running().filter(s => !secondsOf(s) && (s.slug.trim() || s.script.trim())).length : 0;
+  $("missing").textContent = none ? `${none} ${none === 1 ? "story has" : "stories have"} no time` : "";
+  drawLive(p);
+}
+
+// ---------- Running the show ----------
+function drawLive(p) {
+  const on = !!p && p.at >= 0, story = on && p.list[p.at];
+  for (const id of ["left", "next", "followLabel"]) $(id).hidden = !on;
+  $("go").textContent = show.live ? "End show" : "Start show";
+  $("now").textContent = dayClock(secondsNow());
+  if (!on) return;
+  const left = secondsOf(story) - Math.floor((Date.now() - show.live.began[story.id]) / 1000);
+  $("left").textContent = left < 0 ? "+" + clock(-left) : clock(left);
+  $("left").className = left < 0 ? "heavy" : "";
+  $("left").title = `Time left in ${story.slug || "this story"}`;
+  $("next").disabled = viewing() || p.at === p.list.length - 1;
+}
+function goLive(id) {
+  show.live = { at: id, began: { ...show.live?.began, [id]: Date.now() } };
+  save();
+  rowOf(id)?.scrollIntoView({ block: "nearest" });
+}
+$("go").onclick = () => {
+  if (show.live) {
+    if (!confirm("End the show? The times go back to the plan.")) return;
+    show.live = null;
+    save();
+  } else if (running().length) { goLive(running()[0].id); $("next").focus(); }   // so the space bar is Next
+};
+$("next").onclick = () => {
+  const list = running(), next = list[list.findIndex(s => s.id === show.live?.at) + 1];
+  if (next) goLive(next.id);
+};
+function followPrompter(id) {   // only forwards, so scrolling back to check something changes nothing
+  const list = running(), to = list.findIndex(s => s.id === id);
+  if (!viewing() && show.live && $("follow").checked && to > list.findIndex(s => s.id === show.live.at)) goLive(id);
+}
+setInterval(() => { if (show.live) drawTimes(); else $("now").textContent = dayClock(secondsNow()); }, 500);
+for (const [id, field] of [["onAirAt", "onAir"], ["offAirAt", "offAir"]]) $(id).oninput = () => { show[field] = timeOfDay($(id).value); save(); drawRundown(); };
+
+// ---------- Page numbers that stay ----------
+$("freeze").onclick = () => {
+  if (show.frozen && !confirm("Number the pages again from the top? Printed scripts may no longer match.")) return;
+  if (!show.frozen) show.blocks.forEach((block, b) => block.map((s, i) => pageOf(b, i)).forEach((page, i) => { block[i].page = page; }));
+  else for (const s of allStories()) s.page = "";
+  show.frozen = !show.frozen;
+  save();
+  drawAll();
+};
+function latePage(b, at) {   // a page for a story added at this place: A3A after A3, then A3B
+  const used = new Set(allStories().map(s => s.page)), before = show.blocks[b][at - 1]?.page.match(/^([A-Z]\d+)/)?.[1];
+  const base = before || letterOf(b) + (show.blocks[b].length ? "0" : "1");
+  if (!used.has(base)) return base;
+  for (let n = 0; n < 26; n++) if (!used.has(base + letterOf(n))) return base + letterOf(n);
+  return base + "+";
+}
+
 // ---------- Rundown ----------
 const rowOf = id => [...$("rundown").querySelectorAll(".row")].find(r => r.dataset.id === id);
 function fillRow(row, story, b, i) {
@@ -225,12 +430,14 @@ function fillRow(row, story, b, i) {
   row.setAttribute("aria-current", story.id === selected);
   row.replaceChildren(make("span", "page", pageOf(b, i)), make("span", story.slug ? "slug" : "slug none", story.slug || "No slug yet"),
     make("span", "format", story.format), make("span", "talent", story.talent),
-    make("span", typedTime(story.time) === null ? "time guess" : "time", seconds ? clock(seconds) : ""));
+    make("span", !seconds && !story.skip && story.slug ? "time none" : typedTime(story.time) === null ? "time guess" : "time",
+      seconds ? clock(seconds) : show.onAir && !story.skip && story.slug ? "?" : ""),
+    make("span", "start"), make("span", "back"));
   if (story.notes) row.append(make("span", "note", story.notes));
 }
 function drawRundown(focus) {
   const cols = make("div", "cols");
-  for (const [text, look] of [["Page"], ["Slug"], ["Format"], ["Talent"], ["Time", "time"]]) cols.append(make("span", look, text));
+  for (const [text, look] of [["Page"], ["Slug"], ["Format"], ["Talent"], ["Time", "time"], ["Start", "start"], ["Back", "back"]]) cols.append(make("span", look, text));
   const parts = [cols];
   show.blocks.forEach((block, b) => {
     const head = make("div", "block");
@@ -270,14 +477,26 @@ function totals() {
   for (const head of $("rundown").querySelectorAll(".block")) head.children[1].textContent = clock(sum(show.blocks[head.dataset.block] || []));
   $("status").textContent = `Show time ${clock(sum(allStories()))}`;
   $("status").title = `Stories without a run time are worked out at ${readRate()} words a minute, the speed set in the prompter.`;
+  $("freeze").textContent = show.frozen ? "Pages frozen" : "Freeze pages";
+  $("freeze").setAttribute("aria-pressed", show.frozen);
+  for (const [id, field] of [["onAirAt", "onAir"], ["offAirAt", "offAir"]]) if (document.activeElement !== $(id)) $(id).value = show[field];
+  drawTimes();
+  drawPeople();
+  const stop = viewing();
+  for (const id of ["name", ...FIELDS]) $(id).readOnly = stop;
+  for (const el of document.querySelectorAll("#skip, #remove, #freeze, #go, #onAirAt, #offAirAt, #cues button, #rundown button")) el.disabled = stop || (el.id === "addBlock" && show.blocks.length >= 26);
+  if (stop) for (const id of ["next", "up", "down"]) $(id).disabled = true;
 }
 function addStory(b) {
+  if (viewing()) return;
   const here = find(selected), story = newStory(), block = show.blocks[b];
   // After the chosen story. Otherwise at the end of the news, before the teases and the break.
   let at = block.length;
   if (here?.b === b) at = here.i + 1;
   else while (at > 0 && /^(TEASE|TZ|BREAK)/i.test(block[at - 1].slug)) at--;
+  if (show.frozen) story.page = latePage(b, at);
   block.splice(at, 0, story);
+  settle(block, at);
   selected = story.id;
   save();
   drawAll();
@@ -286,10 +505,11 @@ function addStory(b) {
 }
 function moveTo(id, b, i) {   // i is the place in that block before the story is taken out
   const from = find(id);
-  if (!from || !show.blocks[b]) return;
+  if (viewing() || !from || !show.blocks[b]) return;
   from.block.splice(from.i, 1);
   if (from.b === b && i > from.i) i--;
   show.blocks[b].splice(i, 0, from.story);
+  settle(show.blocks[b], i);
   save();
   drawAll(true);
 }
@@ -348,6 +568,7 @@ function select(id) {
   selected = id;
   rowOf(id)?.setAttribute("aria-current", "true");
   drawStory();
+  drawPeople();
 }
 function drawStory() {
   const here = find(selected);
@@ -356,12 +577,21 @@ function drawStory() {
   if (!here) return;
   const { b, i, block, story } = here;
   $("pageTitle").textContent = pageOf(b, i);
-  for (const f of FIELDS) if ($(f).value !== story[f]) $(f).value = story[f];
+  for (const f of FIELDS) if ($(f).value !== story[f]) fill($(f), story[f]);
   $("skip").setAttribute("aria-pressed", story.skip);
-  $("up").disabled = !b && !i;
-  $("down").disabled = b === show.blocks.length - 1 && i === block.length - 1;
+  $("up").disabled = viewing() || (!b && !i);
+  $("down").disabled = viewing() || b === show.blocks.length - 1 && i === block.length - 1;
   checkTime(story);
   $("talents").replaceChildren(...[...new Set(allStories().map(s => s.talent.trim()).filter(Boolean))].map(t => new Option(t, t)));
+}
+function fill(box, text) {   // someone else's change must not move the place where you are typing
+  const old = box.value, at = document.activeElement === box && box.type !== "time" ? [box.selectionStart, box.selectionEnd] : null;
+  box.value = text;
+  if (!at) return;
+  let same = 0;
+  while (same < old.length && same < text.length && old[same] === text[same]) same++;
+  const moved = at.map(x => x <= same ? x : Math.max(same, x + text.length - old.length));
+  box.setSelectionRange(...moved);
 }
 function checkTime(story) {
   const bad = story.time.trim() && typedTime(story.time) === null;
@@ -378,6 +608,7 @@ for (const f of FIELDS) $(f).addEventListener("input", () => {
   checkTime(here.story);
   if (f === "format" && !here.i) drawRundown();   // may change the page numbers
   else fillRow(rowOf(selected), here.story, here.b, here.i);
+  drawTimes();
   $("pageTitle").textContent = pageOf(here.b, here.i);
 });
 $("time").onchange = () => $("time").reportValidity();
@@ -418,6 +649,7 @@ $("remove").onclick = () => {
     if (!show.blocks[b]) show.blocks.push([]);
     const back = show.blocks[b] || show.blocks.at(-1);
     back.splice(Math.min(i, back.length), 0, story);
+    settle(back, back.indexOf(story));
     selected = story.id;
     save();
     drawAll();
@@ -441,7 +673,7 @@ function connect() {
     if (typeof data?.at !== "string") return;
     heardFrom = performance.now();
     $("cue").disabled = false;
-    if (data.at !== onAir) markOnAir(data.at);
+    if (data.at !== onAir) { markOnAir(data.at); followPrompter(data.at); }
   };
 }
 setInterval(() => { if (!prompterOpen() && !$("cue").disabled) { $("cue").disabled = true; markOnAir(""); } }, 1000);
@@ -460,15 +692,18 @@ $("prompter").onclick = () => {
 // ---------- Shows and files ----------
 function use(next) {
   show = next;
+  lastOrder = allStories().map(s => s.id);
   selected = (allStories().find(s => !s.slug) || allStories()[0])?.id || "";
   $("name").value = show.name;
   document.title = show.name + " - Show builder";
   $("message").hidden = true;
   connect();
+  openCloud();
   drawAll();
 }
 $("name").oninput = () => { show.name = $("name").value.trim() || "Show"; document.title = show.name + " - Show builder"; save(); };
 function drawShows() {
+  drawShared();
   $("list").replaceChildren(...savedShows().map(s => {
     const line = make("div"), when = new Date(s.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     const pick = make("button", "pick", `${s.name}  (${when})`), gone = make("button", "plain", "Delete");
@@ -476,7 +711,11 @@ function drawShows() {
     gone.setAttribute("aria-label", "Delete " + s.name);
     gone.disabled = s.id === show.id;
     if (gone.disabled) gone.title = "This show is open";
-    gone.onclick = () => { if (confirm(`Delete "${s.name}" from this laptop? This can't be undone.`)) { localStorage.removeItem(KEY + s.id); drawShows(); } };
+    gone.onclick = () => { if (!confirm(readJson(CLOUD + s.id) ? `Remove "${s.name}" from this laptop? It stays online, but changes made here while offline may be lost.` : `Delete "${s.name}" from this laptop? This can't be undone.`)) return;
+      localStorage.removeItem(KEY + s.id);
+      localStorage.removeItem(CLOUD + s.id);
+      drawShows();
+    };
     line.append(pick, gone);
     return line;
   }));
@@ -525,22 +764,336 @@ addEventListener("storage", e => {
   drawAll();
 });
 
+// ---------- Shared shows ----------
+// Each laptop keeps its own copy and works without internet. Every moment or so it sends what changed here and gets what
+// changed elsewhere (see supabase.sql). "base" is the last version of each story that this laptop got from the database,
+// which tells its own changes from other people's. The key below is meant to be public: it opens nothing without signing in.
+const SERVER = "https://ukpoitzlguieopdhszxe.supabase.co", SERVER_KEY = "sb_publishable_JlQ_caS9W_Qeggc-pDIlRQ_6vHe5Q7Y";
+const PARTS = [...FIELDS, "page", "skip"], INFO = ["name", "onAir", "offAir", "frozen", "live", "blocks"];
+function tidy(x) {   // the database returns the parts of an object in another order
+  return x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => [k, tidy(v)])) : x;
+}
+const same = (a, b) => JSON.stringify(tidy(a)) === JSON.stringify(tidy(b));
+const nameOf = email => email.split("@")[0];
+
+async function ask(path, body, token) {
+  const reply = await fetch(SERVER + path, { method: "POST", signal: AbortSignal.timeout(12000), body: JSON.stringify(body || {}),
+    headers: { apikey: SERVER_KEY, "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) } });
+  const data = await reply.json().catch(() => null);
+  if (!reply.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || "The server did not answer properly."), { status: reply.status, code: data?.code || data?.error_code });
+  return data;
+}
+function keepSession(data) {
+  localStorage.setItem("session", JSON.stringify({ token: data.access_token, refresh: data.refresh_token, email: data.user.email, until: Date.now() + data.expires_in * 1000 }));
+}
+const session = () => readJson("session");
+// One window at a time, because a refresh token can be used once.
+const freshToken = () => navigator.locks.request("session", async () => {
+  const now = session();
+  if (!now) throw Object.assign(new Error("Sign in again."), { status: 401 });
+  if (now.until - Date.now() > 60000) return now.token;
+  try { keepSession(await ask("/auth/v1/token?grant_type=refresh_token", { refresh_token: now.refresh })); }
+  catch (problem) { if (problem.status >= 400 && problem.status < 500 && problem.status !== 429) localStorage.removeItem("session"); throw problem; }
+  return session().token;
+});
+const call = async (name, args) => ask("/rest/v1/rpc/" + name, args, await freshToken());
+
+// What this show looks like as separate pieces.
+const infoOf = s => ({ name: s.name, onAir: s.onAir, offAir: s.offAir, frozen: s.frozen, live: s.live, blocks: s.blocks.length });
+const pieces = s => new Map(s.blocks.flatMap((block, b) => block.map(x => [x.id, { block: b, pos: x.pos, gone: false, ...Object.fromEntries(PARTS.map(f => [f, x[f]])) }])));
+function fromServer(w) {
+  const [[story]] = cleanShow({ kind: "show", blocks: [[{ ...w.data, id: w.id }]] }).blocks;
+  return { block: Math.min(25, Math.max(0, w.block | 0)), pos: +w.pos || 0, gone: w.gone === true, ...Object.fromEntries(PARTS.map(f => [f, story[f]])) };
+}
+function changesIn(s, c) {   // what is different here from what the database last sent
+  const stories = {}, now = pieces(s), info = infoOf(s);
+  for (const [id, x] of now) if (!c.base[id] || !same(c.base[id].x, x)) stories[id] = x;
+  for (const id in c.base) if (!now.has(id) && !c.base[id].x.gone) stories[id] = { ...c.base[id].x, gone: true };
+  return Object.keys(stories).length || !same(info, c.info) ? { stories, info: same(info, c.info) ? null : info } : null;
+}
+
+// ---- Putting two versions together
+// Both start from "base". If the two changes to a script are in different places, both are kept.
+function mergeText(base, mine, theirs) {
+  const edit = text => {
+    let a = 0, z = 0;
+    const most = Math.min(base.length, text.length);
+    while (a < most && base[a] === text[a]) a++;
+    while (z < most - a && base[base.length - 1 - z] === text[text.length - 1 - z]) z++;
+    return { from: a, to: base.length - z, put: text.slice(a, text.length - z) };
+  };
+  const [first, second] = [edit(mine), edit(theirs)].sort((x, y) => x.from - y.from || x.to - y.to);
+  if (first.to > second.from || first.from === second.from) return null;
+  return base.slice(0, first.from) + first.put + base.slice(first.to, second.from) + second.put + base.slice(second.to);
+}
+function mergeStory(base, mine, theirs) {
+  if (mine.gone || theirs.gone) {
+    // A deleted story comes back if someone else was working on it.
+    if (mine.gone && theirs.gone) return { out: theirs };
+    if (mine.gone) return { out: same(base, theirs) ? mine : theirs };
+    return { out: same(base, mine) ? theirs : mine };
+  }
+  const out = { ...theirs };
+  let lost = false;
+  if (mine.block !== base.block || mine.pos !== base.pos) if (theirs.block === base.block && theirs.pos === base.pos) { out.block = mine.block; out.pos = mine.pos; }
+  for (const f of PARTS) {
+    if (mine[f] === base[f] || mine[f] === theirs[f]) continue;
+    if (theirs[f] === base[f]) { out[f] = mine[f]; continue; }
+    const both = f === "script" ? mergeText(base.script, mine.script, theirs.script) : null;
+    if (both !== null) out[f] = both; else if (f === "script" || f === "notes") lost = true;
+  }
+  return { out, lost };
+}
+
+// ---- Sending and getting
+const viewing = () => cloud?.role === "viewer";
+const keepCloud = () => { try { localStorage.setItem(CLOUD + show.id, JSON.stringify(cloud)); } catch { say("The browser's storage is full. Use Save show now.", true, null, 60000); } };
+function absorb(reply) {
+  const now = pieces(show), was = new Map(now), info = infoOf(show);
+  let next = info, note = "";
+  // If the database has exactly what was sent from here, that is the version to compare with, even if its answer got lost.
+  const sent = (id, x) => cloud.sent.some(s => s.stories[id] && same(s.stories[id], x));
+  for (const w of reply.stories) {
+    const theirs = fromServer(w), old = cloud.base[w.id]?.x, base = sent(w.id, theirs) || !old ? theirs : old;
+    const mine = now.get(w.id) || (old || sent(w.id, theirs) ? { ...base, gone: true } : theirs);
+    const { out, lost } = mergeStory(base, mine, theirs);
+    if (lost) {   // both changed the same words: keep theirs here, and this laptop's version right after it
+      now.set(newId(), { ...mine, block: out.block, pos: out.pos + 1e-6, page: "", skip: true, slug: `${mine.slug} (${nameOf(session()?.email || "other")}'s version)`.slice(0, 120) });
+      note = `Someone else changed "${out.slug || "a story"}" at the same time. Your version is kept below it, skipped.`;
+    }
+    if (out.gone) now.delete(w.id); else now.set(w.id, out);
+    cloud.base[w.id] = { seq: w.seq, x: theirs };
+  }
+  if (reply.info) {
+    const clean = cleanShow({ ...reply.info.value, kind: "show", blocks: [] });
+    const theirs = { ...infoOf(clean), blocks: Math.min(26, Math.max(1, reply.info.value.blocks | 0)) };
+    const base = !cloud.info || cloud.sent.some(s => s.info && same(s.info, theirs)) ? theirs : cloud.info;
+    if (cloud.info) { next = { ...theirs }; for (const f of INFO) if (!same(info[f], base[f]) && same(theirs[f], base[f])) next[f] = info[f]; }
+    else next = theirs;
+    cloud.info = theirs;
+    cloud.infoSeq = reply.info.seq;
+  }
+  const news = cloud.role !== reply.role;
+  Object.assign(cloud, { seq: reply.seq, role: reply.role, sent: [] });
+  people = reply.people || [];
+  if (news || !same([...was], [...now]) || !same(info, next)) {
+    const blocks = Array.from({ length: Math.min(26, Math.max(next.blocks, ...[...now.values()].map(x => x.block + 1))) }, () => []);
+    for (const [id, { block, gone, ...x }] of now) blocks[block].push({ id, ...x });
+    for (const block of blocks) block.sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
+    Object.assign(show, next, { blocks });
+    if (!find(selected)) selected = (allStories().find(s => !s.slug) || allStories()[0])?.id || "";
+    if (document.activeElement !== $("name")) $("name").value = show.name;
+    document.title = show.name + " - Show builder";
+    save();
+    drawAll(!!document.activeElement?.closest?.(".row"));
+  }
+  keepCloud();
+  if (note) say(note, true, null, 15000);
+}
+let syncing = false;
+async function syncNow() {
+  if (!cloud || !leading || syncing || dragged) return;
+  if (!session()) { setNet("Sign in to share", true); return; }
+  syncing = true;
+  const { id } = show, mine = cloud;
+  try {
+    const all = cloud.seq && !viewing() ? changesIn(show, cloud) : null;
+    let changes = null;
+    if (all) {
+      const some = { stories: Object.fromEntries(Object.entries(all.stories).slice(0, 300)), info: all.info };
+      if (!same(cloud.sent.at(-1), some)) { cloud.sent = [...cloud.sent, some].slice(-40); keepCloud(); }
+      changes = { stories: Object.entries(some.stories).map(([sid, { block, pos, gone, ...data }]) => ({ id: sid, base: cloud.base[sid]?.seq || 0, block, pos, gone, data })),
+        ...(some.info && { info: { base: cloud.infoSeq, value: some.info } }) };
+    }
+    const reply = await call("sync_show", { p_show: id, p_since: cloud.seq, p_at: selected, p_changes: changes });
+    if (cloud !== mine || show.id !== id) return;
+    absorb(reply);
+    setNet(viewing() ? "Shared (view only)" : changesIn(show, cloud) ? "Sending..." : "Shared", false);
+    drawPeople();
+  } catch (problem) {
+    if (cloud !== mine) return;
+    people = [];
+    drawPeople();
+    if (!session()) setNet("Sign in to share", true);
+    else if (problem.code === "42501") setNet("No access", true, problem.message);
+    else if (problem.status) setNet("Not shared: problem", true, problem.message);
+    else setNet("Offline, changes kept here", true);
+  } finally { syncing = false; }
+}
+function setNet(text, bad, why = "") {
+  $("share").textContent = text;
+  $("share").className = cloud ? bad ? "bad" : "ok" : "";
+  $("share").title = why || (cloud ? "Who is on this show" : "Work on this show from several laptops");
+}
+// Browsers slow down the timers of a window that is behind another one, such as the prompter, but not those of a worker.
+const ticker = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 1500)"], { type: "text/javascript" })));
+ticker.onmessage = syncNow;
+
+// Only one window of this browser sends and gets. The others follow through the browser's storage.
+let stopLeading = () => {}, leading = false;
+function openCloud() {
+  stopLeading();
+  cloud = readJson(CLOUD + show.id);
+  people = [];
+  setNet(cloud ? "Connecting..." : "Share...", false);
+  if (!cloud) return;
+  const { id } = show, quit = new AbortController();
+  let done = () => {};
+  stopLeading = () => { quit.abort(); done(); leading = false; stopLeading = () => {}; };
+  navigator.locks.request("sync:" + id, { signal: quit.signal }, () => {
+    if (quit.signal.aborted) return;
+    cloud = readJson(CLOUD + id) || cloud;
+    leading = true;
+    syncNow();
+    return new Promise(resolve => { done = resolve; });
+  }).catch(() => {});
+}
+addEventListener("storage", e => {
+  if (e.key === CLOUD + show.id && !leading) {
+    cloud = readJson(e.key);
+    setNet(cloud ? viewing() ? "Shared (view only)" : "Shared" : "Share...", false);
+    totals();
+  }
+});
+
+// ---- People
+function drawPeople() {
+  const others = people.filter(p => p.here && !p.me);
+  for (const tag of $("rundown").querySelectorAll(".who")) tag.remove();
+  for (const p of others) rowOf(p.at)?.querySelector(".slug")?.append(make("span", "who", nameOf(p.email)));
+  const here = others.filter(p => p.at && p.at === selected && p.role !== "viewer").map(p => nameOf(p.email));
+  $("alsoHere").hidden = !here.length;
+  $("alsoHere").textContent = `${here.join(" and ")} ${here.length === 1 ? "is" : "are"} in this story too.`;
+}
+const ROLES = { owner: "Owner", editor: "Can edit", viewer: "Can view" };
+function drawShare() {
+  const me = session();
+  $("signIn").hidden = !!me;
+  $("signedIn").hidden = !me;
+  if (!me) return;
+  $("account").textContent = "Signed in as " + me.email;
+  $("notShared").hidden = !!cloud;
+  $("isShared").hidden = !cloud;
+  const owner = cloud?.role === "owner";
+  $("addPerson").hidden = $("deleteShared").hidden = !owner;
+  $("peopleList").replaceChildren(...people.map(p => {
+    const line = make("div", "person");
+    line.append(make("span", "", p.email + (p.me ? " (you)" : p.here ? " (here now)" : "")));
+    if (!owner) { line.append(ROLES[p.role]); return line; }
+    const pick = make("select"), gone = make("button", "plain", "Remove");
+    pick.append(...Object.entries(ROLES).map(([value, text]) => new Option(text, value, false, value === p.role)));
+    pick.setAttribute("aria-label", "What " + p.email + " can do");
+    pick.onchange = () => attempt(() => setPerson(p.email, pick.value));
+    gone.setAttribute("aria-label", "Remove " + p.email);
+    gone.onclick = () => { if (confirm(`Remove ${p.email} from this show?`)) attempt(() => setPerson(p.email, null)); };
+    line.append(pick, gone);
+    return line;
+  }));
+}
+async function attempt(work) {
+  $("shareError").textContent = "";
+  try { await work(); }
+  catch (problem) { $("shareError").textContent = problem.status ? problem.message : "The internet can't be reached. Try again."; }
+  drawShare();
+}
+async function setPerson(email, role) {
+  await call("set_person", { p_show: show.id, p_email: email, p_role: role });
+  await caughtUp();
+}
+async function caughtUp() {   // waits for one full exchange that starts now
+  while (syncing) await new Promise(done => setTimeout(done, 100));
+  await syncNow();
+}
+$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); $("shareDialog").showModal(); };
+$("closeShare").onclick = () => $("shareDialog").close();
+$("signIn").onsubmit = e => {
+  e.preventDefault();
+  attempt(async () => {
+    keepSession(await ask("/auth/v1/token?grant_type=password", { email: $("email").value.trim(), password: $("password").value }));
+    $("password").value = "";
+    if (cloud) await caughtUp();
+  });
+};
+$("shareThis").onclick = () => attempt(async () => {
+  const { id } = show, info = infoOf(show);
+  for (const s of allStories()) if (!/^[a-z0-9]{8,40}$/.test(s.id)) { if (selected === s.id) selected = ""; s.id = newId(); }   // from a file changed by hand
+  if (show.live && !find(show.live.at)) show.live = info.live = null;
+  selected ||= allStories()[0]?.id || "";
+  save();
+  drawAll();
+  try { await call("create_show", { p_show: id, p_info: info }); }
+  catch (problem) { if (problem.code !== "23505") throw problem; }   // made already, but the answer got lost
+  if (show.id !== id) return;
+  localStorage.setItem(CLOUD + id, JSON.stringify({ role: "owner", seq: 1, info, infoSeq: 1, base: {}, sent: [] }));
+  openCloud();
+  await new Promise(done => setTimeout(done, 200));
+  await caughtUp();
+});
+$("addPerson").onsubmit = e => { e.preventDefault(); attempt(async () => { await setPerson($("newEmail").value, $("newRole").value); $("newEmail").value = ""; }); };
+function forget(id) {   // takes a shared show off this laptop
+  localStorage.removeItem(KEY + id);
+  localStorage.removeItem(CLOUD + id);
+}
+function leave(ids) {
+  stopLeading();
+  cloud = null;
+  ids.forEach(forget);
+  if (!ids.includes(show.id)) { openCloud(); return; }
+  const next = savedShows()[0];
+  use(next || newShow());
+  if (next) localStorage.setItem("lastShow", next.id); else save();
+}
+$("deleteShared").onclick = () => {
+  if (!confirm(`Delete "${show.name}" for everyone? This can't be undone.`)) return;
+  attempt(async () => { await call("delete_show", { p_show: show.id }); leave([show.id]); });
+};
+$("signOut").onclick = () => attempt(async () => {
+  if (cloud) await caughtUp();
+  const shared = savedShows().filter(s => readJson(CLOUD + s.id));
+  const unsent = shared.filter(s => { const c = readJson(CLOUD + s.id); return c.role !== "viewer" && c.seq && changesIn(s, c); }).map(s => s.name);
+  if (unsent.length && !confirm(`Changes to ${unsent.join(", ")} have not been sent yet and will be lost. Sign out anyway?`)) return;
+  const token = session()?.token;
+  if (token) ask("/auth/v1/logout?scope=local", {}, token).catch(() => {});
+  localStorage.removeItem("session");
+  leave(shared.map(s => s.id));
+});
+async function drawShared() {
+  const box = $("sharedList");
+  if (!session()) { box.replaceChildren(make("p", "", "To open a show someone shared with you, close this and use Share.")); return; }
+  box.replaceChildren(make("h3", "", "Shared with you"), make("p", "", "Looking..."));
+  let list;
+  try { list = await call("list_shows"); } catch { box.lastChild.textContent = "The shared shows can't be reached right now. The ones you opened before are below."; return; }
+  if (!list.length) { box.lastChild.textContent = "None yet."; return; }
+  box.replaceChildren(box.firstChild, ...list.map(s => {
+    const line = make("div"), pick = make("button", "pick", `${s.name}  (${ROLES[s.role]})`);
+    pick.onclick = () => {
+      $("showsDialog").close();
+      if (s.id === show.id && cloud) return;
+      if (!readJson(CLOUD + s.id)) localStorage.setItem(CLOUD + s.id, JSON.stringify({ role: "viewer", seq: 0, info: null, infoSeq: 0, base: {}, sent: [] }));   // view only until the show is here
+      use(readShow(s.id) || { kind: "show", id: s.id, name: String(s.name), saved: 0, onAir: "", offAir: "", frozen: false, live: null, blocks: [[]] });
+      save();
+    };
+    line.append(pick);
+    return line;
+  }));
+}
+
 // ---------- Print ----------
 $("print").onclick = () => $("printDialog").showModal();
 $("closePrint").onclick = () => $("printDialog").close();
 function printOut(parts) { $("printDialog").close(); $("paper").replaceChildren(...parts); print(); }
 $("printRundown").onclick = () => {
-  const table = make("table"), head = table.createTHead().insertRow(), body = table.createTBody();
-  for (const title of ["Page", "Slug", "Format", "Talent", "Time", "Notes"]) head.append(make("th", "", title));
+  const p = plan(), table = make("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const title of ["Page", "Slug", "Format", "Talent", "Time", ...(p ? ["Start"] : []), "Notes"]) head.append(make("th", "", title));
   show.blocks.forEach((block, b) => {
     const top = body.insertRow(), cell = top.insertCell();
     top.className = "blockRow";
-    cell.colSpan = 6;
+    cell.colSpan = p ? 7 : 6;
     cell.textContent = `${letterOf(b)} BLOCK  (${clock(sum(block))})`;
     block.forEach((s, i) => {
       if (s.skip) return;
       const row = body.insertRow(), seconds = secondsOf(s);
-      for (const text of [pageOf(b, i), s.slug, s.format, s.talent, seconds ? clock(seconds) : "", s.notes]) row.insertCell().textContent = text;
+      for (const text of [pageOf(b, i), s.slug, s.format, s.talent, seconds ? clock(seconds) : "", ...(p ? [p.start.has(s.id) ? dayClock(p.zero + p.start.get(s.id)) : ""] : []), s.notes]) row.insertCell().textContent = text;
     });
   });
   printOut([make("h1", "", `${show.name}  (${clock(sum(allStories()))})`), table]);
