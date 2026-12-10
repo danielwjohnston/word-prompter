@@ -138,7 +138,7 @@
   <button id="share">Not shared</button>
   <button id="saveCopy" title="Save a Word Prompter backup or send a rundown to WinPlus-IP">Save show...</button>
   <button id="openFile" title="Opens Word Prompter JSON backups. You can choose several, or drop them on this page.">Open a saved show...</button>
-  <button id="print">Print...</button>
+  <button id="print" title="Print, or make a PDF of the rundown or scripts">Print or PDF...</button>
   <button id="prompter" class="primary">Open prompter</button>
 </header>
 <div id="times">
@@ -254,8 +254,10 @@
   </div>
 </dialog>
 <dialog id="printDialog" aria-labelledby="printTitle">
-  <h2 id="printTitle">Print</h2>
-  <div class="buttons"><button id="printRundown" class="primary">Rundown</button><button id="printScripts" class="primary">Scripts, a page each</button><button id="closePrint" class="last">Cancel</button></div>
+  <h2 id="printTitle">Print or PDF</h2>
+  <p>A PDF opens in a new tab, where an iPad can keep it in Files, mark it up or send it.</p>
+  <div class="buttons"><button id="pdfRundown" class="primary">Rundown PDF</button><button id="pdfScripts" class="primary">Scripts PDF</button></div>
+  <div class="buttons"><button id="printRundown">Print rundown</button><button id="printScripts">Print scripts, a page each</button><button id="closePrint" class="last">Cancel</button></div>
 </dialog>
 <input type="file" id="picker" accept=".json" multiple hidden>
 <div id="message" role="status" hidden><span></span><button hidden>Undo</button></div>
@@ -2413,31 +2415,175 @@ $("makeDay").onclick = async () => {
 $("print").onclick = () => $("printDialog").showModal();
 $("closePrint").onclick = () => $("printDialog").close();
 function printOut(parts) { $("printDialog").close(); $("paper").replaceChildren(...parts); print(); }
-$("printRundown").onclick = () => {
-  const p = plan(), table = make("table"), head = table.createTHead().insertRow(), body = table.createTBody();
-  for (const title of ["Page", "Slug", "Format", "Talent", "Time", ...(p ? ["Start"] : []), "Notes"]) head.append(make("th", "", title));
+// The rundown as rows of text, for printing and for the PDF
+function rundownTable() {
+  const p = plan(), titles = ["Page", "Slug", "Format", "Talent", "Time", ...(p ? ["Start"] : []), "Notes"], rows = [];
   show.blocks.forEach((block, b) => {
-    const top = body.insertRow(), cell = top.insertCell();
-    top.className = "blockRow";
-    cell.colSpan = p ? 7 : 6;
-    cell.textContent = `${letterOf(b)} BLOCK  (${clock(sum(block))})`;
+    rows.push({ block: `${letterOf(b)} BLOCK  (${clock(sum(block))})` });
     block.forEach((s, i) => {
       if (s.skip) return;
-      const row = body.insertRow(), seconds = secondsOf(s);
-      for (const text of [pageOf(b, i), s.slug, s.format, s.talent, seconds ? clock(seconds) : "", ...(p ? [p.start.has(s.id) ? dayClock(p.zero + p.start.get(s.id)) : ""] : []), s.notes]) row.insertCell().textContent = text;
+      const seconds = secondsOf(s);
+      rows.push({ cells: [pageOf(b, i), s.slug, s.format, s.talent, seconds ? clock(seconds) : "", ...(p ? [p.start.has(s.id) ? dayClock(p.zero + p.start.get(s.id)) : ""] : []), s.notes] });
     });
   });
+  return { titles, rows };
+}
+// Each story with a script: its heading and its text
+const scriptPages = () => show.blocks.flatMap((block, b) => block.map((s, i) => s.skip || !s.script.trim() ? null
+  : { title: [pageOf(b, i), s.slug, s.format, s.talent].filter(Boolean).join("  \u00b7  "), script: s.script })).filter(Boolean);
+$("printRundown").onclick = () => {
+  const { titles, rows } = rundownTable(), table = make("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const title of titles) head.append(make("th", "", title));
+  for (const row of rows) {
+    const line = body.insertRow();
+    if (row.block) { line.className = "blockRow"; const cell = line.insertCell(); cell.colSpan = titles.length; cell.textContent = row.block; }
+    else for (const text of row.cells) line.insertCell().textContent = text;
+  }
   printOut([make("h1", "", `${show.name}  (${clock(sum(allStories()))})`), table]);
 };
 $("printScripts").onclick = () => {
-  const pages = show.blocks.flatMap((block, b) => block.map((s, i) => {
-    if (s.skip || !s.script.trim()) return null;
+  const pages = scriptPages().map(({ title, script }) => {
     const page = make("section");
-    page.append(make("header", "", [pageOf(b, i), s.slug, s.format, s.talent].filter(Boolean).join("  ·  ")), make("pre", "", s.script));
+    page.append(make("header", "", title), make("pre", "", script));
     return page;
-  })).filter(Boolean);
+  });
   if (pages.length) printOut(pages); else { $("printDialog").close(); say("No story has a script yet."); }
 };
+
+// ---------- PDF ----------
+// Makes the rundown or the scripts as a PDF file here, without the internet, so a tablet can open, keep and share it.
+// Only the fonts every PDF reader has (Helvetica), in their Windows (WinAnsi) characters; others become "?".
+const PDF_WIDTHS = [   // thousandths of the type size, for the characters from space to ~
+  "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584",
+  "278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584",
+].map(row => row.split(" ").map(Number));
+const WIN_ANSI = new Map([..."€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ"]
+  .map((c, i) => [c, [0x80, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8e, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9e, 0x9f][i]]));
+const pdfCode = c => { const n = c.codePointAt(0); return n >= 32 && n < 127 || n >= 160 && n < 256 ? n : WIN_ANSI.get(c) ?? 63; };
+function pdfWidth(text, bold, size) {
+  let w = 0;
+  for (const c of text) {
+    const n = pdfCode(c);
+    w += n < 127 ? PDF_WIDTHS[bold ? 1 : 0][n - 32] : { 0x91: 278, 0x92: 278, 0x93: 500, 0x94: 500, 0x95: 350, 0x96: 556, 0x97: 1000, 0x85: 1000 }[n] ?? 556;
+  }
+  return w * size / 1000;
+}
+function pdfWrap(text, width, bold, size) {   // lines that fit the width; a word that is too long is cut
+  const lines = [];
+  for (const para of String(text ?? "").replace(/\t/g, "    ").split(/\r?\n/)) {
+    let line = "";
+    for (const word of para.split(/(?<= )/)) {
+      if (pdfWidth(line + word.trimEnd(), bold, size) <= width) { line += word; continue; }
+      if (line) lines.push(line.trimEnd());
+      line = word;
+      while (pdfWidth(line.trimEnd(), bold, size) > width) {
+        let cut = 1;
+        while (cut < line.length && pdfWidth(line.slice(0, cut + 1), bold, size) <= width) cut++;
+        lines.push(line.slice(0, cut));
+        line = line.slice(cut);
+      }
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
+}
+class PdfMaker {
+  constructor(width, height) { this.width = width; this.height = height; this.pages = []; }
+  page() { this.ops = []; this.pages.push(this.ops); }
+  text(x, y, text, bold, size, gray = 0) {
+    const bytes = [...text].map(pdfCode).map(n => n === 40 || n === 41 || n === 92 ? "\\" + String.fromCharCode(n) : n < 127 ? String.fromCharCode(n) : "\\" + n.toString(8));
+    this.ops.push(`BT ${gray} g /F${bold ? 2 : 1} ${size} Tf ${x.toFixed(1)} ${(this.height - y).toFixed(1)} Td (${bytes.join("")}) Tj ET`);
+  }
+  box(x, y, w, h, fill) { this.ops.push(`${fill} g ${x.toFixed(1)} ${(this.height - y - h).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re f`); }
+  line(x1, y1, x2, y2, width = 0.5) { this.ops.push(`0.45 G ${width} w ${x1.toFixed(1)} ${(this.height - y1).toFixed(1)} m ${x2.toFixed(1)} ${(this.height - y2).toFixed(1)} l S`); }
+  file(footer) {   // the finished PDF, as a Blob
+    const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"];
+    const kids = this.pages.map((ops, i) => {
+      this.ops = ops;
+      this.text(40, this.height - 22, `${footer}  -  page ${i + 1} of ${this.pages.length}`, false, 8, 0.4);
+      const stream = ops.join("\n");
+      objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+      objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.width} ${this.height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${objects.length} 0 R >>`);
+      return `${objects.length} 0 R`;
+    });
+    objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
+    let out = "%PDF-1.4\n";
+    const at = objects.map((body, i) => { const offset = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return offset; });
+    const xref = out.length;
+    out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map(n => String(n).padStart(10, "0") + " 00000 n \n").join("")}`;
+    out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return new Blob([out], { type: "application/pdf" });
+  }
+}
+function rundownPdf() {
+  const { titles, rows } = rundownTable(), doc = new PdfMaker(792, 612), left = 40, right = 752, size = 9, lead = 11;
+  const share = { Page: 0.6, Slug: 3, Format: 1.2, Talent: 1.3, Time: 0.65, Start: 0.9, Notes: 3.2 };
+  const total = titles.reduce((n, t) => n + share[t], 0), widths = titles.map(t => share[t] / total * (right - left));
+  let y = 0;
+  const header = () => {
+    doc.page();
+    doc.text(left, 46, `${show.name}  (${clock(sum(allStories()))})`, true, 14);
+    y = 62;
+    doc.box(left, y, right - left, lead + 6, 0.85);
+    let x = left;
+    titles.forEach((t, i) => { doc.text(x + 3, y + lead + 1, t, true, size); x += widths[i]; });
+    y += lead + 6;
+  };
+  header();
+  for (const row of rows) {
+    const cells = row.block ? [pdfWrap(row.block, right - left - 6, true, size)] : row.cells.map((text, i) => pdfWrap(text, widths[i] - 6, false, size));
+    const h = Math.max(...cells.map(c => c.length)) * lead + 5;
+    if (y + h > 612 - 40) header();
+    if (row.block) doc.box(left, y, right - left, h, 0.9);
+    let x = left;
+    cells.forEach((lines, i) => {
+      lines.forEach((line, n) => doc.text(x + 3, y + lead * (n + 1), line, !!row.block, size));
+      x += row.block ? 0 : widths[i];
+    });
+    y += h;
+    doc.line(left, y, right, y);
+  }
+  return doc.file(show.name + " rundown");
+}
+function scriptsPdf() {
+  const doc = new PdfMaker(612, 792), left = 54, width = 504, size = 16, lead = 23;
+  const stories = scriptPages();
+  for (const { title, script } of stories) {
+    let y = 0, more = false;
+    const top = () => {
+      doc.page();
+      const lines = pdfWrap(title + (more ? "  (continued)" : ""), width, true, 13);
+      lines.forEach((line, n) => doc.text(left, 60 + n * 16, line, true, 13));
+      y = 60 + lines.length * 16 - 8;
+      doc.line(left, y, left + width, y, 1.5);
+      y += 10;
+      more = true;
+    };
+    top();
+    for (const line of pdfWrap(script, width, false, size)) {
+      if (y + lead > 792 - 46) top();
+      y += lead;
+      doc.text(left, y, line, false, size);
+    }
+  }
+  return stories.length ? doc.file(show.name + " scripts") : null;
+}
+function openPdf(blob, what) {
+  $("printDialog").close();
+  if (!blob) { say("No story has a script yet."); return; }
+  const url = URL.createObjectURL(blob), name = `${show.name} ${what}.pdf`.replace(/[\\/:*?"<>|]+/g, "-");
+  const tab = open(url, "_blank");
+  if (!tab) {   // pop-ups blocked: save it instead
+    const a = make("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+$("pdfRundown").onclick = () => openPdf(rundownPdf(), "rundown");
+$("pdfScripts").onclick = () => openPdf(scriptsPdf(), "scripts");
 
 let messageTimer;
 function say(text, isError, undo, ms) {
