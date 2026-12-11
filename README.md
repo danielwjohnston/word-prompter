@@ -18,7 +18,7 @@ Every prompter opened on the same show can follow one leader, so they all show t
 - **Following:** this prompter shows what the leader shows. Moving it by hand (drag, wheel, arrows, Back to top) puts it on its own.
 - **On my own:** scrolls independently. Click to follow the leader again.
 
-Windows of the same browser always reach each other. Other devices reach each other when the show is shared and everyone is signed in, through a private Supabase Realtime channel for the show that only those who can open the show can join; it needs the last part of `supabase.sql`. Prompters started from a Word document by the launcher don't take part yet.
+The show builder shows who leads, next to the sign-in button, and an admin can click **Clear** there to stop that prompter leading (it stops following its voice and scrolling) so that no prompter leads until one is turned on again; it needs the part of `supabase.sql` about clearing the prompter leader. Windows of the same browser always reach each other. Other devices reach each other when the show is shared and everyone is signed in, through a private Supabase Realtime channel for the show that only those who can open the show can join; it needs the last part of `supabase.sql`. Prompters started from a Word document by the launcher don't take part yet.
 
 ### Save a show for Word Prompter or WinPlus-IP
 

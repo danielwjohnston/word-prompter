@@ -466,3 +466,24 @@ create policy "prompter place: listen" on realtime.messages for select to authen
   using (realtime.messages.extension = 'broadcast' and realtime.topic() like 'prompter:%' and private.can_open(substr(realtime.topic(), 10)));
 create policy "prompter place: send" on realtime.messages for insert to authenticated
   with check (realtime.messages.extension = 'broadcast' and realtime.topic() like 'prompter:%' and private.can_open(substr(realtime.topic(), 10)));
+
+-- An admin can clear the prompter leader of a show, so that no prompter leads until one is turned on again.
+-- The database sends the clear on the show's channel. Anyone on the channel could send a message that looks the same,
+-- so a prompter asks prompter_lead_cleared() before it stops leading.
+alter table public.shows add column if not exists lead_cleared timestamptz;
+create or replace function public.clear_prompter_leader(p_show text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.need_admin();
+  perform private.need_role(p_show, '{owner,editor}');
+  update public.shows set lead_cleared = now() where id = p_show;
+  perform realtime.send(jsonb_build_object('clear', true), 'place', 'prompter:' || p_show, true);
+end $$;
+create or replace function public.prompter_lead_cleared(p_show text) returns double precision   -- seconds since, or null
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.need_role(p_show, '{owner,editor}');
+  return (select extract(epoch from now() - lead_cleared) from public.shows where id = p_show);
+end $$;
+revoke all on function public.clear_prompter_leader(text), public.prompter_lead_cleared(text) from public, anon;
+grant execute on function public.clear_prompter_leader(text), public.prompter_lead_cleared(text) to authenticated;

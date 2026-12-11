@@ -1437,7 +1437,7 @@ function drawLink() {
   b.hidden = !showId;
   b.classList.toggle("on", link.mode !== "own");
   b.setAttribute("aria-pressed", link.mode === "lead");
-  b.textContent = link.mode === "lead" ? "Leading" : link.mode === "own" ? "On my own"
+  b.textContent = link.mode === "lead" ? "Leading" : link.mode === "own" ? "On my own" + (leaderHere() ? ` (${link.leader.name} leads)` : "")
     : leaderHere() ? "Following " + link.leader.name : "Follow the leader";
   b.title = (link.mode === "lead" ? "The other prompters of this show follow this one. Click to stop leading."
     : link.mode === "own" ? "This prompter scrolls on its own. Click to follow the leader again."
@@ -1483,6 +1483,7 @@ function sendPlace(force) {
   sendLink({ from: LINK_ME, name: linkName(), since: link.claimed, ...place });
 }
 function heardLink(m) {
+  if (m?.clear) { checkClear(); return; }
   if (!m || m.from === LINK_ME) return;
   if (m.bye) { if (link.leader?.from === m.from) { link.leader = null; link.last = null; drawLink(); } return; }
   if (typeof m.i !== "number" || typeof m.part !== "number") return;
@@ -1497,6 +1498,24 @@ function heardLink(m) {
   link.leader = { from: m.from, name: String(m.name || "another prompter").slice(0, 40), heard: performance.now() };
   link.last = { ...m, heard: performance.now() };
   if (changed) drawLink();
+}
+// An admin cleared the leader in the show builder. The database sends that, but anyone on the channel could send the same,
+// so ask the database whether it really happened just now.
+async function checkClear() {
+  let since = null;
+  try {
+    const reply = await fetch(SERVER + "/rest/v1/rpc/prompter_lead_cleared", { method: "POST", signal: AbortSignal.timeout(12000), body: JSON.stringify({ p_show: showId }),
+      headers: { apikey: SERVER_KEY, "Content-Type": "application/json", Authorization: "Bearer " + await freshToken() } });
+    if (reply.ok) since = await reply.json();
+  } catch {}
+  if (typeof since !== "number" || since < 0 || since > 60) return;
+  link.leader = link.last = null;
+  if (link.mode === "lead") {
+    setPlaying(false);
+    if (settings.voice) stopVoice();
+    setLinkMode("follow", "An admin cleared the prompter leader. Turn on Follow voice or Auto scroll to lead again.");
+  }
+  drawLink();
 }
 function paragraphOf(m) {   // the leader's paragraph here, even if this copy of the script is a little different
   const all = [...script.children], same = p => p && (p.story || "") === m.story && (p.scriptText || "").slice(0, 60) === m.text;

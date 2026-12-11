@@ -89,6 +89,9 @@
   #share.ok { border-color: #3c7a48; }
   #share.bad { background: #6b4300; border-color: #c98a1d; }
   .who { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: #5b3d8f; color: #fff; font-size: 12px; font-weight: 400; }
+  #leader { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 3px 4px 3px 10px; font-size: 13px; background: #1769aa; }
+  #leader:not(:has(button:not([hidden]))) { padding-right: 10px; }
+  #leader button { padding: 1px 8px; font-size: 12px; }
   #alsoHere { background: #4a3273; border-radius: 6px; padding: 6px 12px; }
   #shareDialog label, #saveDialog label { display: block; margin-bottom: 10px; color: var(--dim); font-size: 13px; }
   #shareDialog label input, #saveDialog label input { display: block; margin-top: 3px; color: var(--text); font-size: 15px; }
@@ -136,6 +139,7 @@
   <input id="name" aria-label="Show name" maxlength="80" autocomplete="off">
   <button id="shows">Shows...</button>
   <span id="status"></span>
+  <span id="leader" class="who" hidden><span id="leaderName"></span><button id="clearLeader" class="plain" hidden title="Admins: stop this prompter leading, so that no prompter leads">Clear</button></span>
   <button id="share">Sign in</button>
   <button id="saveCopy" title="Save a Word Prompter backup or send a rundown to WinPlus-IP">Save show...</button>
   <button id="openFile" title="Opens Word Prompter JSON backups. You can choose several, or drop them on this page.">Open a saved show...</button>
@@ -2060,6 +2064,74 @@ addEventListener("storage", e => {
     totals();
   }
 });
+
+// ---- Who leads the prompters of this show
+// The prompters say where their leader is on the channel "prompter:<show id>" (see Prompter.html), and in this browser on "lead:<show id>".
+// This is a smaller copy of the prompter's Realtime client, only for listening.
+class LeadSocket {
+  constructor(topic, onMessage) { Object.assign(this, { topic: "realtime:" + topic, onMessage, wait: 1000, closed: false }); this.open(); }
+  async open() {
+    if (this.closed) return;
+    let token;
+    try { token = this.token = await freshToken(); } catch { this.retry(); return; }
+    const ws = this.ws = new WebSocket(`${SERVER.replace(/^http/, "ws")}/realtime/v1/websocket?apikey=${SERVER_KEY}&vsn=1.0.0`);
+    const push = (event, payload, topic = this.topic) => ws.readyState === 1 && ws.send(JSON.stringify({ topic, event, payload, ref: String(Date.now()), ...(topic === this.topic && { join_ref: "1" }) }));
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ topic: this.topic, event: "phx_join", payload: { config: { broadcast: { self: false }, presence: { key: "" }, private: true }, access_token: token }, ref: "1", join_ref: "1" }));
+      this.beat = setInterval(() => push("heartbeat", {}, "phoenix"), 25000);
+      this.fresh = setInterval(async () => { try { const t = await freshToken(); if (t !== this.token) { this.token = t; push("access_token", { access_token: t }); } } catch {} }, 60000);
+    };
+    ws.onmessage = e => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.topic !== this.topic) return;
+      if (m.event === "phx_reply" && m.ref === "1" && m.payload?.status === "ok") this.wait = 1000;
+      else if (m.event === "broadcast" && m.payload?.event === "place") this.onMessage(m.payload.payload);
+      else if (m.event === "phx_error" || m.event === "phx_close") ws.close();
+    };
+    ws.onclose = () => { clearInterval(this.beat); clearInterval(this.fresh); if (this.ws === ws) this.retry(); };
+  }
+  retry() { if (this.closed) return; clearTimeout(this.again); this.again = setTimeout(() => this.open(), this.wait); this.wait = Math.min(this.wait * 2, 30000); }
+  close() { this.closed = true; clearTimeout(this.again); const ws = this.ws; this.ws = null; ws?.close(); }
+}
+let leadLink = null, leadLocal = null, leadFor = "", leadBy = null;   // leadBy: { name, from, heard }
+function heardLead(m) {
+  if (!m) return;
+  if (m.clear || m.bye) { if (m.clear || leadBy?.from === m.from) leadBy = null; drawLead(); return; }
+  if (typeof m.i !== "number") return;
+  const name = String(m.name || "A prompter").slice(0, 40);
+  const changed = leadBy?.name !== name;
+  leadBy = { name, from: m.from, heard: Date.now() };
+  if (changed) drawLead();
+}
+function drawLead() {
+  const want = show.id + (cloud && session() ? ":online" : "");   // listen again when the show, the sharing or the sign-in changes
+  if (want !== leadFor) {
+    leadFor = want;
+    leadLocal?.close();
+    leadLink?.close();
+    leadLink = null;
+    leadBy = null;
+    leadLocal = new BroadcastChannel("lead:" + show.id);
+    leadLocal.onmessage = e => heardLead(e.data);
+    if (want.endsWith(":online")) { leadLink = new LeadSocket("prompter:" + show.id, heardLead); loadAccount().then(drawLead, () => {}); }
+  }
+  if (leadBy && Date.now() - leadBy.heard > 5000) leadBy = null;   // a leader says where it is at least every two seconds
+  $("leader").hidden = !leadBy;
+  $("leaderName").textContent = leadBy ? leadBy.name.replace(/^./, c => c.toUpperCase()) + " leads the prompter" : "";
+  $("leader").title = leadBy ? "The prompters of this show follow this one, unless they are on their own." : "";
+  $("clearLeader").hidden = !leadBy || !leadLink || !account?.admin;
+}
+setInterval(drawLead, 1000);
+$("clearLeader").onclick = async () => {
+  if (!confirm(`Clear ${leadBy?.name || "the leader"} as the prompter leader? That prompter stops following its voice and scrolling, and no prompter leads until one is turned on again.`)) return;
+  try {
+    await call("clear_prompter_leader", { p_show: show.id });
+    leadBy = null;
+    drawLead();
+    say("The prompter leader is cleared.");
+  } catch (problem) { say(problem.status ? problem.message : "The leader could not be cleared. Check the internet and try again.", true); }
+};
 
 // ---- People
 function drawPeople() {
