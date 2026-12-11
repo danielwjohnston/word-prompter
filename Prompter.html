@@ -98,6 +98,7 @@
   <span id="name"></span>
   <button id="play" aria-pressed="false" title="Space. Moves the script at the read rate. The text can always be dragged or scrolled by hand.">Auto scroll</button>
   <button id="voice" aria-pressed="false" title="V" hidden>Follow voice</button>
+  <button id="link" hidden></button>
   <button id="autoNext" aria-pressed="true" title="A. When this is off, the script only moves when it hears the presenter read it." hidden>Auto next story</button>
   <select id="mic" aria-label="Microphone" title="Microphone" hidden></select>
   <button id="restart" title="Home">Back to top</button>
@@ -1110,11 +1111,13 @@ function tick(now) {
     if (hand.fling) {   // a flick keeps the text coasting, slowing down, as a finger would expect
       pos += hand.fling * ms;
       hand.fling *= Math.pow(0.995, ms);
-      if (Math.abs(hand.fling) < 0.02) { hand.fling = 0; syncVoice(); }
-    } else if (usingVoice()) glide(now, ms);
+      if (Math.abs(hand.fling) < 0.02) { hand.fling = 0; movedByHand(); syncVoice(); }
+    } else if (following()) chase(now, ms);
+    else if (usingVoice()) glide(now, ms);
     else if (playing) pos += pxPerSecond() * ms / 1000;
   }
   if (pos !== before) draw();
+  if (link.mode === "lead") trackLink(now);
   requestAnimationFrame(tick);
 }
 
@@ -1147,6 +1150,7 @@ function jump(direction, selector) {
   const tops = [...script.querySelectorAll(selector)].filter(p => p.textContent.trim()).map(topOf);
   const target = direction > 0 ? tops.find(t => t > pos + 2) : tops.reverse().find(t => t < pos - 20);
   pos = target ?? (direction > 0 ? pos : 0);
+  movedByHand();
   draw();
   syncVoice();
 }
@@ -1272,11 +1276,12 @@ function saveSettings() {
 
 const actions = {
   open: pick, openBig: pick,
-  play: () => setPlaying(!playing),
-  restart: () => { pos = 0; draw(); syncVoice(); },
+  play: () => { if (!playing) claimLead(); setPlaying(!playing); },
+  restart: () => { movedByHand(); pos = 0; draw(); syncVoice(); },
   voice: () => {
     if (!canListen) return;
     settings.voice = !settings.voice;
+    if (settings.voice) claimLead();
     if (settings.voice && !fromLauncher)
       say("On the web, Follow voice may send microphone sound to your browser's speech service. The installed version keeps it on the PC.", false, 9000);
     apply();
@@ -1317,6 +1322,7 @@ const hand = { down: false, id: null, y: 0, samples: [], fling: 0 };
 addEventListener("wheel", e => {
   if (e.ctrlKey || e.target.closest?.("#bar, dialog")) return;
   hand.fling = 0;
+  movedByHand();
   pos += e.deltaY * (e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? innerHeight : 1);
   draw();
   syncVoice();
@@ -1343,7 +1349,7 @@ function letGo(e) {
   const [first, last] = [hand.samples[0], hand.samples.at(-1)], ms = last[0] - first[0];
   const velocity = ms > 0 && e.timeStamp - last[0] < 80 ? -(last[1] - first[1]) / ms : 0;   // pixels a millisecond
   hand.fling = e.pointerType !== "mouse" && Math.abs(velocity) > 0.4 ? velocity : 0;
-  if (!hand.fling) syncVoice();
+  if (!hand.fling) { movedByHand(); syncVoice(); }
 }
 stage.addEventListener("pointerup", letGo);
 stage.addEventListener("pointercancel", letGo);
@@ -1382,6 +1388,7 @@ if (showId) {
   channel.onmessage = ({ data }) => {
     const p = data?.goTo && [...script.children].find(x => x.story === data.goTo);
     if (!p) return;
+    movedByHand();
     pos = topOf(p);
     draw();
     syncVoice();
@@ -1395,6 +1402,187 @@ if (showId) {
   } };
   source.getFile().then(file => openFile(file, source)).catch(e => say(e.message, true));
 }
+
+// ---------- Prompters of a show scroll together ----------
+// One prompter of a show leads, usually the one following the voice, and the others follow it: they show the same words at the
+// reading line, whatever their screen or text size. Moving a follower by hand puts it on its own until it is told to follow again.
+// The place goes to other windows of this browser, and, when the show is shared, to every device on it through Supabase Realtime.
+const LINK_ME = Math.random().toString(36).slice(2, 10);
+const link = { mode: "follow", claimed: 0, last: null, leader: null, moving: 0, sentAt: 0, sent: "", status: "" };
+const leaderHere = () => link.leader && performance.now() - link.leader.heard < 5000;
+const following = () => link.mode === "follow" && leaderHere() && !!link.last;
+function linkName() {
+  try { const email = JSON.parse(localStorage.getItem("session"))?.email; if (email) return email.split("@")[0]; } catch {}
+  return "another prompter";
+}
+function drawLink() {
+  const b = $("link");
+  b.hidden = !showId;
+  b.classList.toggle("on", link.mode !== "own");
+  b.setAttribute("aria-pressed", link.mode === "lead");
+  b.textContent = link.mode === "lead" ? "Leading" : link.mode === "own" ? "On my own"
+    : leaderHere() ? "Following " + link.leader.name : "Follow the leader";
+  b.title = (link.mode === "lead" ? "The other prompters of this show follow this one. Click to stop leading."
+    : link.mode === "own" ? "This prompter scrolls on its own. Click to follow the leader again."
+    : leaderHere() ? "This prompter shows what the leader shows. Moving it by hand puts it on its own. Click to lead instead."
+    : "No prompter of this show is leading. Click to lead, or turn on Follow voice or Auto scroll.") + " (L)" + (link.status ? "\n" + link.status : "");
+}
+function setLinkMode(mode, note) {
+  if (mode === link.mode) return;
+  const was = link.mode;
+  link.mode = mode;
+  if (mode === "lead") { link.claimed = Date.now(); link.sent = ""; sendPlace(true); }
+  if (was === "lead") sendLink({ bye: true, from: LINK_ME });
+  if (mode !== "follow") speed = 0;
+  if (was === "follow" && mode === "own") syncVoice();
+  if (note) say(note, false, 5000);
+  drawLink();
+}
+// Turning on Follow voice or Auto scroll makes this prompter the leader. With another leader, it asks first.
+function claimLead() {
+  if (!showId || link.mode === "lead") return true;
+  if (leaderHere() && !confirm(`${link.leader.name} is leading. Lead from this prompter instead?`)) { setLinkMode("own"); return true; }
+  setLinkMode("lead", leaderHere() ? "This prompter leads now." : "");
+  return true;
+}
+function movedByHand() {   // the operator moved this prompter: a follower goes its own way
+  if (following()) setLinkMode("own", "On your own now. Click “On my own” to follow the leader again.");
+}
+function placeNow() {
+  const all = [...script.children];
+  let i = all.findIndex(p => p.offsetHeight && p.offsetTop + p.offsetHeight > pos);
+  if (i < 0) return null;
+  const p = all[i], h = p.offsetHeight || 1;
+  return { i, story: p.story || "", text: (p.scriptText || "").slice(0, 60), part: Math.max(0, (pos - p.offsetTop) / h), v: link.moving / h };
+}
+function sendPlace(force) {
+  if (link.mode !== "lead" || !words) return;
+  const place = placeNow();
+  if (!place) return;
+  const key = `${place.i}:${place.part.toFixed(3)}:${place.v.toFixed(3)}`, now = performance.now();
+  if (!force && key === link.sent && now - link.sentAt < 2000) return;   // still: say so every two seconds
+  link.sent = key;
+  link.sentAt = now;
+  sendLink({ from: LINK_ME, name: linkName(), since: link.claimed, ...place });
+}
+function heardLink(m) {
+  if (!m || m.from === LINK_ME) return;
+  if (m.bye) { if (link.leader?.from === m.from) { link.leader = null; link.last = null; drawLink(); } return; }
+  if (typeof m.i !== "number" || typeof m.part !== "number") return;
+  if (link.mode === "lead") {
+    if (m.since < link.claimed || (m.since === link.claimed && m.from < LINK_ME)) return;   // the newer claim leads
+    setPlaying(false);
+    if (settings.voice) stopVoice();
+    link.mode = "follow";
+    say(`${m.name} leads now. This prompter follows.`, false, 6000);
+  }
+  const changed = link.leader?.from !== m.from;
+  link.leader = { from: m.from, name: String(m.name || "another prompter").slice(0, 40), heard: performance.now() };
+  link.last = { ...m, heard: performance.now() };
+  if (changed) drawLink();
+}
+function paragraphOf(m) {   // the leader's paragraph here, even if this copy of the script is a little different
+  const all = [...script.children], same = p => p && (p.story || "") === m.story && (p.scriptText || "").slice(0, 60) === m.text;
+  if (same(all[m.i])) return all[m.i];
+  let best = null;
+  all.forEach((p, i) => { if (same(p) && (!best || Math.abs(i - m.i) < Math.abs(best.i - m.i))) best = { p, i }; });
+  return best?.p || (m.story && all.find(p => p.story === m.story)) || null;
+}
+// Follows the leader as a hand on a wheel would: at its speed, catching up gently, and at once when it jumps far.
+function chase(now, ms) {
+  const m = link.last, p = paragraphOf(m);
+  if (!p) return;
+  const h = p.offsetHeight || 1, v = Math.max(-2, Math.min(2, m.v)) * h, ahead = Math.min((now - m.heard) / 1000, 0.6);
+  const target = topOf(p) + m.part * h + v * ahead;
+  if (Math.abs(target - pos) > innerHeight * 2) { pos = target; speed = v; return; }
+  const pull = 4;
+  for (let left = ms / 1000; left > 0; left -= 0.005) {
+    const step = Math.min(left, 0.005);
+    speed += (pull * pull * (target - pos) + 2 * pull * (v - speed)) * step;
+    pos += speed * step;
+  }
+}
+let linkPos = 0, linkTime = 0;
+function trackLink(now) {   // how fast the leader's text moves, smoothed, in pixels a second
+  if (Math.abs(pos - linkPos) > innerHeight / 2) link.moving = 0;   // a jump is not a speed
+  else if (linkTime && now > linkTime) link.moving += ((pos - linkPos) / (now - linkTime) * 1000 - link.moving) * Math.min(1, (now - linkTime) / 250);
+  linkPos = pos;
+  linkTime = now;
+}
+
+const localLink = showId ? new BroadcastChannel("lead:" + showId) : null;
+if (localLink) localLink.onmessage = e => heardLink(e.data);
+let cloudLink = null;
+function sendLink(m) { localLink?.postMessage(m); cloudLink?.send(m); }
+
+// Supabase Realtime: a private channel per show, open to those who can open the show (see supabase.sql).
+const SERVER = "https://ukpoitzlguieopdhszxe.supabase.co", SERVER_KEY = "sb_publishable_JlQ_caS9W_Qeggc-pDIlRQ_6vHe5Q7Y";
+const readSession = () => { try { return JSON.parse(localStorage.getItem("session")); } catch { return null; } };
+// The same refresh as the show builder's, under the same lock, because a refresh token can be used once.
+const freshToken = () => navigator.locks.request("session", async () => {
+  const now = readSession();
+  if (!now) throw Object.assign(new Error("Sign in again."), { status: 401 });
+  if (now.until - Date.now() > 60000) return now.token;
+  const reply = await fetch(SERVER + "/auth/v1/token?grant_type=refresh_token", { method: "POST", signal: AbortSignal.timeout(12000),
+    headers: { apikey: SERVER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: now.refresh }) });
+  const data = await reply.json().catch(() => null);
+  if (!reply.ok) {
+    if (reply.status >= 400 && reply.status < 500 && reply.status !== 429) localStorage.removeItem("session");
+    throw Object.assign(new Error(data?.msg || "Sign in again."), { status: reply.status });
+  }
+  localStorage.setItem("session", JSON.stringify({ token: data.access_token, refresh: data.refresh_token, email: data.user.email, until: Date.now() + data.expires_in * 1000 }));
+  return data.access_token;
+});
+class Realtime {
+  constructor(topic, onMessage) { Object.assign(this, { topic: "realtime:" + topic, onMessage, ref: 0, joined: false, wait: 1000, token: "" }); this.open(); }
+  status(text) { link.status = text; drawLink(); }
+  async open() {
+    let token;
+    try { token = this.token = await freshToken(); }
+    catch (e) { this.status(e.status === 401 ? "Only on this computer: sign in in the show builder to reach other devices." : "Trying to reach other devices..."); this.retry(); return; }
+    const ws = this.ws = new WebSocket(`${SERVER.replace(/^http/, "ws")}/realtime/v1/websocket?apikey=${SERVER_KEY}&vsn=1.0.0`);
+    ws.onopen = () => {
+      this.push("phx_join", { config: { broadcast: { self: false, ack: false }, presence: { key: "" }, private: true }, access_token: token }, "1");
+      this.beat = setInterval(() => this.push("heartbeat", {}, null, "phoenix"), 25000);
+      this.fresh = setInterval(async () => {   // a new sign-in token before the old one runs out
+        try { const t = await freshToken(); if (t !== this.token) { this.token = t; this.push("access_token", { access_token: t }); } } catch {}
+      }, 60000);
+    };
+    ws.onmessage = e => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.topic !== this.topic) return;
+      if (m.event === "phx_reply" && m.ref === "1") {
+        this.joined = m.payload?.status === "ok";
+        if (this.joined) { this.wait = 1000; this.status("Connected to the other devices on this show."); sendPlace(true); }
+        else this.status("Other devices can't be reached: " + (m.payload?.response?.reason || "the server refused."));
+      } else if (m.event === "broadcast" && m.payload?.event === "place") this.onMessage(m.payload.payload);
+      else if (m.event === "phx_error" || m.event === "phx_close" || m.event === "system" && m.payload?.status === "error") {
+        if (m.event === "system") this.status("Other devices: " + (m.payload?.message || "a problem."));
+        ws.close();
+      }
+    };
+    ws.onclose = () => { clearInterval(this.beat); clearInterval(this.fresh); this.joined = false; if (this.ws === ws) this.retry(); };
+  }
+  retry() { clearTimeout(this.again); this.again = setTimeout(() => this.open(), this.wait); this.wait = Math.min(this.wait * 2, 30000); }
+  push(event, payload, ref, topic = this.topic) {
+    if (this.ws?.readyState !== 1) return;
+    this.ws.send(JSON.stringify({ topic, event, payload, ref: ref ?? String(++this.ref + 1), ...(topic === this.topic && { join_ref: "1" }) }));
+  }
+  send(m) { if (this.joined) this.push("broadcast", { type: "broadcast", event: "place", payload: m }); }
+}
+// Only a show that is shared is online; the show builder keeps what it knows about that under "cloud:".
+if (showId && localStorage.getItem("cloud:" + showId)) cloudLink = new Realtime("prompter:" + showId, heardLink);
+else if (showId) link.status = "Only on this computer: share the show in the show builder to reach other devices.";
+setInterval(() => { sendPlace(); if (link.mode === "follow") drawLink(); }, 200);
+actions.link = () => {
+  if (link.mode === "lead") setLinkMode("follow");
+  else if (link.mode === "own") { setLinkMode("follow"); if (!leaderHere()) say("No prompter of this show is leading yet."); }
+  else if (!leaderHere() || confirm(`${link.leader.name} is leading. Lead from this prompter instead?`)) setLinkMode("lead");
+};
+$("link").onclick = actions.link;
+keys.l = actions.link;
+drawLink();
 
 // ---------- Started from a document by Start-Prompter.ps1 ----------
 // The launcher serves this page and the one document it was given, on this computer only.

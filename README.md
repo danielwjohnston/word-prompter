@@ -10,6 +10,16 @@ A teleprompter that runs from Word documents. It works online in Edge or Chrome,
 
 `Show.html` is a show builder: a rundown and its scripts in one page, for people without Word. It keeps shows in the browser, and `Prompter.html#show=<id>` reads them from there. It has start, end and back times, over/under and a live show bar. A show can be shared so several laptops edit it at once. Anyone can make an account with their own password. Every show belongs to a station by its call letters (KWES), and everyone an admin has put at that station can open and edit it; a show can also be sent to anyone with an account by its link, and the owner can make a new link to revoke link-only access. Someone without a station sees only the shows they made and the ones sent to them. Admins give stations, a new password, or turn an account off under Accounts in the sign-in box (the button at the top right), and anyone signed in can change their own password there. There is no email, so a forgotten password goes through an admin. The first admin is made in the Supabase SQL editor, as the Accounts part of `supabase.sql` says. **Print or PDF...** prints the rundown or the scripts, or makes either as a PDF that opens in a new tab, so an iPad can keep it in Files, mark it up or send it; the PDF is made on the device and needs no internet. Under Shows, one button makes all the shows of a day from `SCHEDULE` in `Show.html`. Anyone can archive a show or put it back, and whoever made it can delete it from the archive. The shared shows are in a Supabase database set up by `supabase.sql`. The key in `Show.html` is the public one and opens nothing without signing in.
 
+### Prompters that scroll together
+
+Every prompter opened on the same show can follow one leader, so they all show the same words at the reading line, whatever their screen or text size. The button next to Follow voice (shortcut L) says which it is:
+
+- **Leading:** the others follow this one. Turning on Follow voice or Auto scroll makes a prompter the leader; if another one is leading, it asks first. Click to stop leading.
+- **Following:** this prompter shows what the leader shows. Moving it by hand (drag, wheel, arrows, Back to top) puts it on its own.
+- **On my own:** scrolls independently. Click to follow the leader again.
+
+Windows of the same browser always reach each other. Other devices reach each other when the show is shared and everyone is signed in, through a private Supabase Realtime channel for the show that only those who can open the show can join; it needs the last part of `supabase.sql`. Prompters started from a Word document by the launcher don't take part yet.
+
 ### Save a show for Word Prompter or WinPlus-IP
 
 In the show builder, choose **Save show...**.

@@ -454,3 +454,15 @@ revoke all on function private.claim_station_invites() from public, anon, authen
 create trigger claim_station_invites
   after insert on auth.users
   for each row execute function private.claim_station_invites();
+
+-- ---------- Prompters that scroll together ----------
+-- Prompter.html sends where its leader is through a private Realtime channel, "prompter:<show id>". Only someone who can open
+-- the show can listen to it or send to it. The messages hold a place in the script (a paragraph number and the first words of it), no more.
+grant usage on schema private to authenticated;
+grant execute on function private.can_open(text) to authenticated;   -- the private schema is not served by the API, so this opens nothing new
+drop policy if exists "prompter place: listen" on realtime.messages;
+drop policy if exists "prompter place: send" on realtime.messages;
+create policy "prompter place: listen" on realtime.messages for select to authenticated
+  using (realtime.messages.extension = 'broadcast' and realtime.topic() like 'prompter:%' and private.can_open(substr(realtime.topic(), 10)));
+create policy "prompter place: send" on realtime.messages for insert to authenticated
+  with check (realtime.messages.extension = 'broadcast' and realtime.topic() like 'prompter:%' and private.can_open(substr(realtime.topic(), 10)));
