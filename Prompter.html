@@ -1424,9 +1424,10 @@ if (showId) {
 // reading line, whatever their screen or text size. Moving a follower by hand puts it on its own until it is told to follow again.
 // The place goes to other windows of this browser, and, when the show is shared, to every device on it through Supabase Realtime.
 const LINK_ME = Math.random().toString(36).slice(2, 10);
-const link = { mode: "follow", claimed: 0, last: null, leader: null, moving: 0, sentAt: 0, sent: "", status: "" };
+const link = { mode: "follow", claimed: 0, last: null, leader: null, moving: 0, sentAt: 0, sent: "", status: "", readyAt: performance.now() };
 const leaderHere = () => link.leader && performance.now() - link.leader.heard < 5000;
-const following = () => link.mode === "follow" && leaderHere() && !!link.last;
+// A prompter that follows a voice or scrolls by itself never follows another prompter.
+const following = () => link.mode === "follow" && leaderHere() && !!link.last && !usingVoice() && !playing;
 function linkName() {
   try { const email = JSON.parse(localStorage.getItem("session"))?.email; if (email) return email.split("@")[0]; } catch {}
   return "another prompter";
@@ -1570,7 +1571,7 @@ class Realtime {
       if (m.topic !== this.topic) return;
       if (m.event === "phx_reply" && m.ref === "1") {
         this.joined = m.payload?.status === "ok";
-        if (this.joined) { this.wait = 1000; this.status("Connected to the other devices on this show."); sendPlace(true); }
+        if (this.joined) { this.wait = 1000; link.readyAt = performance.now(); this.status("Connected to the other devices on this show."); sendPlace(true); }
         else this.status("Other devices can't be reached: " + (m.payload?.response?.reason || "the server refused."));
       } else if (m.event === "broadcast" && m.payload?.event === "place") this.onMessage(m.payload.payload);
       else if (m.event === "phx_error" || m.event === "phx_close" || m.event === "system" && m.payload?.status === "error") {
@@ -1590,7 +1591,14 @@ class Realtime {
 // Only a show that is shared is online; the show builder keeps what it knows about that under "cloud:".
 if (showId && localStorage.getItem("cloud:" + showId)) cloudLink = new Realtime("prompter:" + showId, heardLink);
 else if (showId) link.status = "Only on this computer: share the show in the show builder to reach other devices.";
-setInterval(() => { sendPlace(); if (link.mode === "follow") drawLink(); }, 200);
+setInterval(() => {
+  // Follow voice can be on from the last time, without a click: then this prompter leads, or goes its own way if another leads.
+  const settled = (!cloudLink || cloudLink.joined) && performance.now() - link.readyAt > 3000;   // time to hear a leader first
+  if (showId && words && settled && link.mode === "follow" && (usingVoice() || playing))
+    setLinkMode(leaderHere() ? "own" : "lead", leaderHere() ? `${link.leader.name} is leading. This prompter follows its own voice and is on its own.` : "");
+  sendPlace();
+  if (link.mode === "follow") drawLink();
+}, 200);
 actions.link = () => {
   if (link.mode === "lead") setLinkMode("follow");
   else if (link.mode === "own") { setLinkMode("follow"); if (!leaderHere()) say("No prompter of this show is leading yet."); }
