@@ -14,17 +14,25 @@
   #stage.dragging { cursor: grabbing; }
   #stage.mirror { transform: scaleX(-1); }
   #script { position: absolute; top: 0; left: calc((100% - var(--width)) / 2); width: var(--width);
-    font-size: var(--size); line-height: 1.4; font-weight: 500; will-change: transform;
-    overflow-wrap: break-word; }
-  #script p { margin: 0 0 .6em; white-space: pre-wrap; min-height: .7em; }
-  #script p.heading { color: #7cc4ff; font-size: .75em; font-weight: 700; }
+    font-size: var(--size); line-height: 1.15; font-weight: 700; will-change: transform;
+    font-family: Arial, Helvetica, sans-serif; overflow-wrap: break-word; }
+  #script p { margin: 0 0 .25em; white-space: pre-wrap; min-height: .7em; }
+  /* Laid out like the newsroom's Cuez prompter: the words to read are big and plain, and everything else is small and boxed.
+     A story is a blue card, production lines are white pills, a sound bite's ending is a grey box. */
+  #script p.heading { color: #fff; background: #2196f3; font-size: .5em; line-height: 1.1; border-radius: .2em;
+    padding: .2em .35em; margin: .7em 0 .25em; }
+  #script p.heading:first-child { margin-top: 0; }
+  #script p.heading.quiet { background: #1565c0; font-size: .4em; margin-bottom: .2em; }   /* nothing to read in this one */
   #script p.bullet { padding-left: .8em; text-indent: -.8em; }
   #script .hl { color: #ffe14d; }
-  #script .cue { color: #9a9a9a; font-style: italic; }
+  #script .cue { color: #a8a8a8; font-style: italic; font-size: .5em; }
   #script .who { color: #7be08a; font-style: normal; }
-  #script p.note { color: #9a9a9a; font-size: .5em; margin-bottom: .3em; }
-  #script p.heading.quiet { font-size: .5em; margin-bottom: .3em; }   /* nothing to read in this one */
-  #script p.end { color: #ff5a4f; font-size: .6em; font-weight: 700; text-align: center; border-top: 8px solid #e0261b; padding-top: .3em; }
+  #script p.cues { font-size: .5em; line-height: 1.2; margin-bottom: .15em; }   /* a line of only cues or names */
+  #script p.cues .cue { font-size: inherit; }
+  #script p.note { color: #ce4b48; background: #fff; font-size: .4em; line-height: 1.25; border-radius: .25em;
+    padding: .05em .35em; margin-bottom: .2em; }
+  #script p.note.sot { color: #fff; background: #757575; }
+  #script p.end { color: #ff5a4f; background: none; border-radius: 0; font-size: .6em; font-weight: 700; text-align: center; border-top: 8px solid #e0261b; padding-top: .3em; }
   /* The Show menu */
   .hide-titles p.heading:not(.quiet), .hide-empty p.empty, .hide-blocks p.note:not(.sot, .end), .hide-sot p.sot,
   .hide-cues .cue:not(.who), .hide-names .who, .hide-cues p.cues:not(:has(.who)), .hide-names p.cues:not(:has(.cue:not(.who))),
@@ -825,6 +833,7 @@ function getPath() {
 
 let speed = 0, pace = 0;             // pixels a second, and words a second
 let farToGo = false;                 // on the way to the next story, or past a skipped part
+let goingOn = false;                 // a story is finished, so the next one is coming up
 let paced = { at: -1, time: 0 };     // when the presenter's place last changed
 function trackPace(now) {
   const said = follow.at - paced.at, seconds = (now - paced.time) / 1000;
@@ -834,14 +843,20 @@ function trackPace(now) {
 }
 // When a story is finished, bring up the next one so the presenter can see what to say.
 function voiceTarget() {
+  goingOn = false;
   const { tops, at } = getPath();
   if (follow.at < 0) return spots.length && settings.autoNext ? tops[0] : pos;
   let last = follow.at;
   while (last < spots.length - 1 && !spots[last].last) last++;
-  const finished = last === follow.at || (heardAt && last - follow.at < 4 && performance.now() - heardAt > 2500);   // its last words may be misheard
+  // Words are recognized about a second after they are said. When the last two words are next, the presenter is already
+  // saying them, so set off for the next story now, as a person running the prompter would, instead of stopping first.
+  const lead = Math.min(2, Math.round(pace * 0.7));
+  const finished = last - follow.at <= lead || (heardAt && last - follow.at < 4 && performance.now() - heardAt > 2500);   // its last words may be misheard
   if (settings.autoNext && finished) {
+    goingOn = true;
     if (last < spots.length - 1) return tops[last + 1];
     if (heardAt) return script.querySelector("p.end").offsetTop;
+    goingOn = false;
   }
   if (!heardAt) return pos;
   // Recognizing a word and moving to it take about a second together, so aim that far ahead, within the story.
@@ -856,7 +871,8 @@ function glide(now, ms) {
   if (target < pos && pos - target < size * 4) target = pos;   // a little too far ahead: wait, don't go back
   const distance = Math.abs(target - pos);
   if (distance > size * 3.5) farToGo = true; else if (distance < size * 0.3) farToGo = false;
-  const pull = farToGo ? 4.5 : 3, most = size * (farToGo ? 50 : 25);
+  // The move to the next story is brisker than reading along, even when the stories are close together.
+  const pull = farToGo || goingOn ? 4.5 : 3, most = size * (farToGo ? 50 : goingOn ? 40 : 25);
   for (let left = ms / 1000; left > 0; left -= 0.005) {
     const step = Math.min(left, 0.005);
     let change = pull * pull * (target - pos) - 2 * pull * speed;
