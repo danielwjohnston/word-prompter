@@ -98,6 +98,7 @@
   .person input { flex: 1; min-width: 0; }
   select { font: inherit; color: inherit; background: #121418; border: 1px solid var(--line); border-radius: 6px; padding: 7px; }
   #shareError { color: #ff9a92; }
+  #signUp { color: #7cc4ff; text-decoration: underline; padding: 4px 2px; }
   #shareDialog details { margin-top: 16px; }
   #shareDialog form button { margin-top: 2px; }
   #userList .person span { font-size: 13px; }
@@ -135,7 +136,7 @@
   <input id="name" aria-label="Show name" maxlength="80" autocomplete="off">
   <button id="shows">Shows...</button>
   <span id="status"></span>
-  <button id="share">Not shared</button>
+  <button id="share">Sign in</button>
   <button id="saveCopy" title="Save a Word Prompter backup or send a rundown to WinPlus-IP">Save show...</button>
   <button id="openFile" title="Opens Word Prompter JSON backups. You can choose several, or drop them on this page.">Open a saved show...</button>
   <button id="print" title="Print, or make a PDF of the rundown or scripts">Print or PDF...</button>
@@ -191,14 +192,16 @@
   <div class="buttons"><select id="newLayout" aria-label="Layout for a new show" title="The Cuez template a new show starts from"></select><button id="newShow" class="primary">New show</button><button id="closeShows" class="last">Close</button></div>
 </dialog>
 <dialog id="shareDialog" aria-labelledby="shareTitle">
-  <h2 id="shareTitle">Work on a show together</h2>
+  <h2 id="shareTitle">Sign in</h2>
   <form id="signIn">
     <p id="joinNote" hidden>Someone sent you a show. Sign in, or make an account, and it opens.</p>
-    <p>Sign in to share shows and open the ones shared with you. New here? Type your email and a password of at least 8 characters, then click Make an account.</p>
+    <p id="signInHelp">Sign in to open your station's shows and work on them with everyone else.</p>
     <label>Email <input id="email" type="email" autocomplete="username" required></label>
     <label>Password <input id="password" type="password" autocomplete="current-password" maxlength="72" required></label>
-    <div class="buttons"><button class="primary">Sign in</button><button type="button" id="signUp">Make an account</button></div>
-    <p>Forgot your password? Ask an admin to give you a new one.</p>
+    <label id="password2Row" hidden>Type the password again <input id="password2" type="password" autocomplete="new-password" maxlength="72"></label>
+    <div class="buttons"><button class="primary" id="signInGo">Sign in</button></div>
+    <p><span id="modeText">First time here?</span> <button type="button" id="signUp" class="plain">Make an account</button></p>
+    <p id="forgot">Forgot your password? Ask an admin to give you a new one.</p>
   </form>
   <div id="signedIn">
     <p id="account"></p>
@@ -229,7 +232,8 @@
       </form>
       <p id="adminNote" role="status"></p>
     </details>
-    <div class="buttons"><button id="signOut" title="Signs out and removes the shared shows from this laptop. They stay online.">Sign out and clear this laptop</button></div>
+    <div class="buttons"><button id="signOut">Sign out</button></div>
+    <p>Signing out takes the shared shows off this laptop. They stay online for everyone else, and you get them back when you sign in.</p>
   </div>
   <p id="shareError" role="alert"></p>
   <div class="buttons"><button id="closeShare" class="last">Close</button></div>
@@ -1875,7 +1879,7 @@ async function ask(path, body, token, method = "POST") {
   const reply = await fetch(SERVER + path, { method, signal: AbortSignal.timeout(12000), body: JSON.stringify(body || {}),
     headers: { apikey: SERVER_KEY, "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) } });
   const data = await reply.json().catch(() => null);
-  if (!reply.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || "The server did not answer properly."), { status: reply.status, code: data?.code || data?.error_code });
+  if (!reply.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || "The server did not answer properly."), { status: reply.status, code: data?.error_code || data?.code });   // sign-in puts the HTTP number in code and the reason in error_code
   return data;
 }
 function keepSession(data) {
@@ -2016,9 +2020,15 @@ async function syncNow() {
   } finally { syncing = false; }
 }
 function setNet(text, bad, why = "") {
+  if (!session() && !cloud) {   // signed out: the way in, not a warning
+    $("share").textContent = "Sign in";
+    $("share").className = "primary";
+    $("share").title = "Sign in to open your station's shows and work on them together";
+    return;
+  }
   $("share").textContent = text;
   $("share").className = cloud && !bad ? "ok" : "bad";
-  $("share").title = why || (cloud ? "Who is on this show" : "This show is only on this laptop. Click to sign in, open a shared show, or share this one.");
+  $("share").title = why || (cloud ? "Who is on this show" : "This show is only on this laptop. Click to open a shared show or share this one.");
 }
 // Browsers slow down the timers of a window that is behind another one, such as the prompter, but not those of a worker.
 const ticker = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 1500)"], { type: "text/javascript" })));
@@ -2064,7 +2074,9 @@ function drawShare() {
   const me = session();
   $("signIn").hidden = !!me;
   $("signedIn").hidden = !me;
-  if (!me) return;
+  if (!cloud) setNet("Not shared", false);   // Sign in, or Not shared once signed in
+  if (!me) { $("shareTitle").textContent = makingAccount ? "Make an account" : "Sign in"; return; }
+  $("shareTitle").textContent = cloud ? "Who is on this show" : "Your account";
   const stations = account?.email === me.email ? account.stations : null;
   $("account").textContent = `Signed in as ${me.email}. ` + (!stations ? "" : stations.length ? `You are at ${stations.join(" and ")}.`
     : "You are not at a station yet, so you see the shows you make and the ones sent to you by link. An admin can add you to your station.");
@@ -2112,29 +2124,66 @@ $("resetLink").onclick = () => {
     say("Made a new link. The old link no longer works.");
   });
 };
-$("share").onclick = () => { $("shareError").textContent = ""; drawShare(); drawAdmin(); drawLink(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
+$("share").onclick = () => { if (!session()) setSignInMode(false); $("shareError").textContent = ""; drawShare(); drawAdmin(); drawLink(); if (session() && !cloud) drawShared($("joinList")); $("shareDialog").showModal(); };
 $("closeShare").onclick = () => $("shareDialog").close();
 async function signedIn(data) {
   keepSession(data);
   $("password").value = "";
   $("joinNote").hidden = true;
+  $("password2").value = "";
+  setSignInMode(false);
   await drawAdmin();
   if (joining) await join();
   else if (cloud) { await caughtUp(); drawLink(); }
-  else drawShared($("joinList"));
+  else {   // straight to the station's shows, which is why people sign in
+    $("shareDialog").close();
+    $("shows").click();
+  }
+}
+// One form, two steps: Sign in, or Make an account (which asks for the password twice).
+let makingAccount = false;
+function setSignInMode(making) {
+  makingAccount = making;
+  $("shareError").textContent = "";
+  $("shareTitle").textContent = making ? "Make an account" : "Sign in";
+  $("signInHelp").textContent = making
+    ? "Use your work email and choose a password of at least 8 characters. No email is sent. An admin puts you at your station."
+    : "Sign in to open your station's shows and work on them with everyone else.";
+  $("password2Row").hidden = !making;
+  $("password2").value = "";
+  $("password").autocomplete = making ? "new-password" : "current-password";
+  $("signInGo").textContent = making ? "Make my account" : "Sign in";
+  $("modeText").textContent = making ? "Already have an account?" : "First time here?";
+  $("signUp").textContent = making ? "Sign in" : "Make an account";
+  $("forgot").hidden = making;
+}
+$("signUp").onclick = () => { setSignInMode(!makingAccount); $("email").focus(); };
+// Supabase's own wording, in the newsroom's words.
+function plainProblem(problem) {
+  const code = problem.code;
+  if (code === "invalid_credentials") problem.message = "The email or password is wrong. Forgot your password? Ask an admin for a new one.";
+  else if (code === "user_banned") problem.message = "This account is turned off. Ask an admin.";
+  else if (code === "user_already_exists") problem.message = "There is already an account for this email. Click Sign in below and use it.";
+  else if (code === "weak_password") problem.message = "Choose a longer password, at least 8 characters.";
+  else if (problem.status === 429 || /rate/i.test(code || "")) problem.message = "Too many tries. Wait a minute and try again.";
+  return problem;
 }
 $("signIn").onsubmit = e => {
   e.preventDefault();
-  attempt(async () => signedIn(await ask("/auth/v1/token?grant_type=password", { email: $("email").value.trim(), password: $("password").value })));
-};
-$("signUp").onclick = () => {
   const email = $("email").value.trim().toLowerCase(), password = $("password").value;
-  if (!$("email").checkValidity() || !email) { $("shareError").textContent = "Type your email first."; return; }
+  if (!makingAccount) {
+    attempt(async () => {
+      try { await signedIn(await ask("/auth/v1/token?grant_type=password", { email, password })); }
+      catch (problem) { throw plainProblem(problem); }
+    });
+    return;
+  }
   if (password.length < 8) { $("shareError").textContent = "Choose a password of at least 8 characters."; return; }
+  if (password !== $("password2").value) { $("shareError").textContent = "The two passwords are not the same. Type them again."; return; }
   attempt(async () => {
     let data;
     try { data = await ask("/auth/v1/signup", { email, password }); }
-    catch (problem) { if (problem.code === "user_already_exists") problem.message = "There is already an account for this email. Sign in instead."; throw problem; }
+    catch (problem) { throw plainProblem(problem); }
     if (!data?.access_token) throw Object.assign(new Error("The account was made, but it can't be used yet. Ask an admin."), { status: 400 });
     await signedIn(data);
     say("Your account is made. You are signed in.");
@@ -2305,12 +2354,17 @@ function openShared(s) {
   save();
 }
 async function drawShared(box) {
-  if (!session()) { box.replaceChildren(make("p", "", "To open the shared shows, close this, click the button at the top right and sign in.")); return; }
+  if (!session()) { box.replaceChildren(make("p", "", "To open your station's shows, close this and click Sign in at the top right.")); return; }
   const wasOpen = !!box.querySelector("details")?.open;
   box.replaceChildren(make("h3", "", "Shared shows"), make("p", "", "Looking..."));
   let list;
   try { list = await call("list_shows"); } catch { box.lastChild.textContent = "The shared shows can't be reached right now. The ones you opened before are below."; return; }
-  if (!list.length) { box.lastChild.textContent = "None yet."; return; }
+  if (!list.length) {
+    const lost = account && account.email === session().email && !account.stations?.length;
+    box.lastChild.textContent = lost ? "You're not at a station yet, so there are no shows to open. Ask an admin to add you to your station, then open Shows again."
+      : "None yet.";
+    return;
+  }
   const button = (className, text, label, work) => {
     const b = make("button", className, text);
     b.setAttribute("aria-label", label);
